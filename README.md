@@ -8,9 +8,9 @@ Built with Python, PySpark (Parquet medallion layers and Structured Streaming), 
 
 **Live demo:** [halcyonvector.github.io/LogLens](https://halcyonvector.github.io/LogLens/) (a single static page; every number on it comes from the pipeline's exported aggregates)
 
-![Dashboard opening: the verdict that PCA beats the best LSTM on F1 (0.964 against 0.870, with 95% bootstrap intervals), the paired difference, the random-split inflation, and a real test session whose event sequence shows where the LSTM fired](docs/screenshots/verdict.png)
+![Dashboard opening: the verdict that PCA beats the best LSTM on F1 (0.964 against 0.870, with 95% bootstrap intervals), the paired difference, the random-split inflation, a real test session whose event sequence shows where the LSTM fired, and links to the BGL, scale and live-replay results](docs/screenshots/verdict.png)
 
-![Each of the 3,723 anomalous test sessions as one square: published DeepLog and PCA miss almost disjoint sets, while the LSTM with an END event catches nearly everything PCA does](docs/screenshots/misses.png)
+![The streaming replay of the test period: every detector at every idle timeout, with F1, the share of anomalies caught before the log ended, median time to alert and live false alarms per hour; PCA at a 2-hour timeout keeps F1 at 0.951 and catches 65% of anomalies in time, against none at the 12.3-hour timeout](docs/screenshots/live.png)
 
 **Status:** the HDFS study, the LogBERT comparison, the streaming replay, the BGL generalization run and the Thunderbird scale benchmark are complete and on the dashboard.
 
