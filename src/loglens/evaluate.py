@@ -54,17 +54,40 @@ MODELS = {
 }
 # Detectors that judge a whole session can only decide once it is over. LogBERT reads the
 # events on both sides of the one it judges, so it waits for the end of the session too.
-NEEDS_FINISHED_SESSION = {"warn_rule", "seq_lookup", "pca", "iforest", "lightgbm", "logbert_topg", "logbert_end_logprob"}
+NEEDS_FINISHED_SESSION = {
+    "warn_rule",
+    "seq_lookup",
+    "pca",
+    "iforest",
+    "lightgbm",
+    "logbert_topg",
+    "logbert_end_logprob",
+}
 
 
 # ---------------------------------------------------------------- loading ----
 
 
 def load(dataset: str) -> dict:
-    gold = pd.read_parquet(
-        config.GOLD / f"{dataset}_sessions",
-        columns=["block_id", "events", "offsets_s", "n_events", "duration_s", "start_ts", "seq_hash", "split", "label", "order"],
-    ).sort_values("order").reset_index(drop=True)
+    gold = (
+        pd.read_parquet(
+            config.GOLD / f"{dataset}_sessions",
+            columns=[
+                "block_id",
+                "events",
+                "offsets_s",
+                "n_events",
+                "duration_s",
+                "start_ts",
+                "seq_hash",
+                "split",
+                "label",
+                "order",
+            ],
+        )
+        .sort_values("order")
+        .reset_index(drop=True)
+    )
     base_scores = pd.read_parquet(config.GOLD / f"{dataset}_baseline_scores.parquet")
     gold = gold.merge(base_scores, on="block_id", how="left")
     baselines = json.loads((config.DASHBOARD / f"{dataset}_baselines.json").read_text())
@@ -75,7 +98,14 @@ def load(dataset: str) -> dict:
         for v in {m[1] for m in MODELS.values() if m[0] != "baseline"}
     }
     templates = json.loads((config.SILVER / f"{dataset}_templates.json").read_text())
-    return {"gold": gold, "baselines": baselines, "lstm": lstm, "logbert": logbert, "ranks": ranks, "templates": templates}
+    return {
+        "gold": gold,
+        "baselines": baselines,
+        "lstm": lstm,
+        "logbert": logbert,
+        "ranks": ranks,
+        "templates": templates,
+    }
 
 
 def model_scores(data: dict) -> dict:
@@ -89,7 +119,10 @@ def model_scores(data: dict) -> dict:
         else:
             seed0 = data[source][key]["results"]["chrono"]["seeds"]["0"]
             thr = seed0["threshold"] if kind == "rank" else seed0["nll_score"]["threshold"]
-            per_seq = {h: np.asarray(v["ranks" if kind == "rank" else "nll"], dtype=float) for h, v in data["ranks"][key].items()}
+            per_seq = {
+                h: np.asarray(v["ranks" if kind == "rank" else "nll"], dtype=float)
+                for h, v in data["ranks"][key].items()
+            }
             session_max = {h: float(v.max()) for h, v in per_seq.items()}
             out[name] = {
                 "scores": hashes.map(session_max).to_numpy(),
@@ -140,6 +173,7 @@ def bootstrap(y: np.ndarray, scores: dict, thresholds: dict, pairs: list[tuple[s
 
 def timeout_analysis(gold: pd.DataFrame) -> dict:
     """Idle time after which a live system would treat a session as finished."""
+
     def max_gap(offsets) -> int:
         o = np.asarray(offsets)
         return int(np.diff(o).max()) if len(o) > 1 else 0
@@ -196,7 +230,9 @@ def latency(gold: pd.DataFrame, te: np.ndarray, ms: dict, timeout: int) -> dict:
             "events": {f"p{q}": int(np.percentile(events, q)) for q in (10, 50, 90)},
             "within_1_minute": round(float((secs <= 60).mean()), 4),
             "within_1_hour": round(float((secs <= 3600).mean()), 4),
-            "histogram_minutes": np.histogram(np.minimum(secs / 60, 600), bins=[0, 1, 5, 15, 60, 180, 360, 601])[0].tolist(),
+            "histogram_minutes": np.histogram(np.minimum(secs / 60, 600), bins=[0, 1, 5, 15, 60, 180, 360, 601])[
+                0
+            ].tolist(),
         }
     return out
 
@@ -248,9 +284,16 @@ def error_lift(gold: pd.DataFrame, te: np.ndarray, m: dict, names: dict, top: in
             if g < 5:
                 continue
             g_share, r_share = g / len(g_sets), r / len(r_sets)
-            rows.append({"event_id": e, "template": names.get(e, e), "sessions": g,
-                         "share": round(g_share, 4), "reference_share": round(r_share, 4),
-                         "lift": round(g_share / r_share, 2) if r_share else None})
+            rows.append(
+                {
+                    "event_id": e,
+                    "template": names.get(e, e),
+                    "sessions": g,
+                    "share": round(g_share, 4),
+                    "reference_share": round(r_share, 4),
+                    "lift": round(g_share / r_share, 2) if r_share else None,
+                }
+            )
         # Rank by how much more often the template appears (share minus reference share), so a
         # template in 1% of these sessions and 0% of the reference cannot top the list on lift alone.
         rows.sort(key=lambda d: -(d["share"] - d["reference_share"]))
@@ -289,19 +332,23 @@ def drilldown(gold: pd.DataFrame, te: np.ndarray, ms: dict, per_group: int = 10)
             ev_scores = lstm["events"][h]
             events = list(r["events"]) + (["END"] if lstm["end_event"] else [])
             trigger = first_trigger(ev_scores, lstm["threshold"])
-            flagged_by = [m for m in ("pca", "lightgbm", "iforest", BEST_LSTM) if ms[m]["scores"][r.name] >= ms[m]["threshold"]]
-            out.append({
-                "group": group,
-                "block_id": r["block_id"],
-                "label": int(r["label"]),
-                "sessions_like_this": int(r["_n"]),
-                "n_events": int(r["n_events"]),
-                "duration_s": int(r["duration_s"]),
-                "events": events,
-                "surprise": [round(float(s), 2) for s in ev_scores],
-                "trigger": trigger,
-                "flagged_by": flagged_by,
-            })
+            flagged_by = [
+                m for m in ("pca", "lightgbm", "iforest", BEST_LSTM) if ms[m]["scores"][r.name] >= ms[m]["threshold"]
+            ]
+            out.append(
+                {
+                    "group": group,
+                    "block_id": r["block_id"],
+                    "label": int(r["label"]),
+                    "sessions_like_this": int(r["_n"]),
+                    "n_events": int(r["n_events"]),
+                    "duration_s": int(r["duration_s"]),
+                    "events": events,
+                    "surprise": [round(float(s), 2) for s in ev_scores],
+                    "trigger": trigger,
+                    "flagged_by": flagged_by,
+                }
+            )
     return out
 
 
@@ -315,7 +362,9 @@ def overlap(gold: pd.DataFrame, te: np.ndarray, ms: dict, a: str, b: str) -> dic
     fa = ms[a]["scores"] >= ms[a]["threshold"]
     fb = ms[b]["scores"] >= ms[b]["threshold"]
     return {
-        "a": a, "b": b, "anomalies": int(an.sum()),
+        "a": a,
+        "b": b,
+        "anomalies": int(an.sum()),
         "both": int((an & fa & fb).sum()),
         "only_a": int((an & fa & ~fb).sum()),
         "only_b": int((an & ~fa & fb).sum()),
@@ -331,15 +380,17 @@ def template_stats(gold: pd.DataFrame, names: dict) -> list[dict]:
     by_split = rows.groupby(["events", "split"]).size().unstack(fill_value=0)
     out = []
     for e, r in g.iterrows():
-        out.append({
-            "event_id": e,
-            "template": names.get(e, e),
-            "sessions": int(r["sessions"]),
-            "anomalous_sessions": int(r["anomalous"]),
-            "anomaly_rate": round(float(r["anomalous"] / r["sessions"]), 4),
-            "train_sessions": int(by_split.loc[e].get("train", 0)),
-            "test_sessions": int(by_split.loc[e].get("test", 0)),
-        })
+        out.append(
+            {
+                "event_id": e,
+                "template": names.get(e, e),
+                "sessions": int(r["sessions"]),
+                "anomalous_sessions": int(r["anomalous"]),
+                "anomaly_rate": round(float(r["anomalous"] / r["sessions"]), 4),
+                "train_sessions": int(by_split.loc[e].get("train", 0)),
+                "test_sessions": int(by_split.loc[e].get("test", 0)),
+            }
+        )
     return sorted(out, key=lambda d: -d["sessions"])
 
 
@@ -391,7 +442,10 @@ def run(dataset: str) -> None:
     te = (gold["split"] == "test").to_numpy()
     y = gold["label"].to_numpy()
     ms = model_scores(data)
-    names = {t["event_id"]: t["template"] for t in data["templates"]} | {"END": "(end of session)", "UNK": "(unknown template)"}
+    names = {t["event_id"]: t["template"] for t in data["templates"]} | {
+        "END": "(end of session)",
+        "UNK": "(unknown template)",
+    }
 
     point = {}
     for name, m in ms.items():
@@ -402,8 +456,11 @@ def run(dataset: str) -> None:
         # The saved scores must reproduce the training run's own result, or everything below drifts.
         source, key, kind = MODELS[name]
         recorded = (
-            data["baselines"]["results"]["chrono"][key]["f1"] if source == "baseline"
-            else (lambda s: s["f1"] if kind == "rank" else s["nll_score"]["f1"])(data[source][key]["results"]["chrono"]["seeds"]["0"])
+            data["baselines"]["results"]["chrono"][key]["f1"]
+            if source == "baseline"
+            else (lambda s: s["f1"] if kind == "rank" else s["nll_score"]["f1"])(
+                data[source][key]["results"]["chrono"]["seeds"]["0"]
+            )
         )
         if r["f1"] != recorded:
             raise SystemExit(f"{name}: F1 from saved scores {r['f1']} != recorded {recorded}")
@@ -412,8 +469,14 @@ def run(dataset: str) -> None:
         y[te],
         {k: m["scores"][te] for k, m in ms.items()},
         {k: m["threshold"] for k, m in ms.items()},
-        [("pca", BEST_LSTM), ("lightgbm", "pca"), ("deeplog_end_logprob", "deeplog_topg"),
-         ("logbert_end_logprob", BEST_LSTM), ("pca", "logbert_end_logprob"), ("logbert_topg", "deeplog_topg")],
+        [
+            ("pca", BEST_LSTM),
+            ("lightgbm", "pca"),
+            ("deeplog_end_logprob", "deeplog_topg"),
+            ("logbert_end_logprob", BEST_LSTM),
+            ("pca", "logbert_end_logprob"),
+            ("logbert_topg", "deeplog_topg"),
+        ],
     )
     print("bootstrap done", json.dumps(paired), flush=True)
     tout = timeout_analysis(gold)
@@ -442,7 +505,9 @@ def run(dataset: str) -> None:
     }
     runlog.write(dataset, "evaluate", {k: v for k, v in result.items() if k != "operations"})
     (config.DASHBOARD / f"{dataset}_evaluation.json").write_text(json.dumps(result, indent=2))
-    (config.DASHBOARD / f"{dataset}_drilldown.json").write_text(json.dumps({"model": BEST_LSTM, "templates": names, "sessions": drill}, indent=1))
+    (config.DASHBOARD / f"{dataset}_drilldown.json").write_text(
+        json.dumps({"model": BEST_LSTM, "templates": names, "sessions": drill}, indent=1)
+    )
     (config.DASHBOARD / f"{dataset}_pipeline.json").write_text(json.dumps(pipeline_health(dataset), indent=2))
 
 

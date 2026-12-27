@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import sys
 
-from pyspark.sql import DataFrame, functions as F
+from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
 
 from loglens import config, runlog
 from loglens.spark import get_spark
@@ -16,13 +17,8 @@ from loglens.spark import get_spark
 def parse_lines(raw: DataFrame, cfg: dict) -> DataFrame:
     """Split each raw line into fields. `parsed` is False when the regex does not match."""
     pattern = cfg["regex"]
-    cols = [
-        F.regexp_extract("value", pattern, i + 1).alias(name)
-        for i, name in enumerate(cfg["fields"])
-    ]
-    df = raw.select("line_id", "value", *cols).withColumn(
-        "parsed", F.col("value").rlike(pattern)
-    )
+    cols = [F.regexp_extract("value", pattern, i + 1).alias(name) for i, name in enumerate(cfg["fields"])]
+    df = raw.select("line_id", "value", *cols).withColumn("parsed", F.col("value").rlike(pattern))
     ts = F.to_timestamp(F.concat(*cfg["ts"]["cols"]), cfg["ts"]["format"])
     part = {"hour": "yyyy-MM-dd-HH", "day": "yyyy-MM-dd"}[cfg["partition"]]
     df = df.withColumn("ts", ts).withColumn(cfg["partition"], F.date_format("ts", part))
@@ -43,9 +39,7 @@ def run(dataset: str) -> None:
         # line_id keeps the original file order, which breaks ties between
         # events that share a timestamp (HDFS timestamps are per second).
         # It increases with file order but is not contiguous across partitions.
-        raw = spark.read.text(str(cfg["raw"])).withColumn(
-            "line_id", F.monotonically_increasing_id()
-        )
+        raw = spark.read.text(str(cfg["raw"])).withColumn("line_id", F.monotonically_increasing_id())
         parsed = parse_lines(raw, cfg).cache()
 
         good = parsed.filter(F.col("parsed") & F.col("ts").isNotNull())
@@ -88,9 +82,7 @@ def run(dataset: str) -> None:
             "alert_lines": alerts,
             "first_ts": span["first"].isoformat() if span["first"] else None,
             "last_ts": span["last"].isoformat() if span["last"] else None,
-            "span_hours": round((span["last"] - span["first"]).total_seconds() / 3600, 2)
-            if span["first"]
-            else None,
+            "span_hours": round((span["last"] - span["first"]).total_seconds() / 3600, 2) if span["first"] else None,
             "checks": checks,
             "timings": timings,
         },

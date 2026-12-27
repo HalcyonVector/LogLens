@@ -25,7 +25,8 @@ import pandas as pd
 from drain3 import TemplateMiner
 from drain3.masking import MaskingInstruction
 from drain3.template_miner_config import TemplateMinerConfig
-from pyspark.sql import Column, DataFrame, SparkSession, functions as F
+from pyspark.sql import Column, DataFrame, SparkSession
+from pyspark.sql import functions as F
 
 from loglens import config, runlog
 from loglens.masking import block_ids, mask_col, masks_for
@@ -60,13 +61,12 @@ def train_period(bronze: DataFrame, cutoff: dict) -> DataFrame:
     return bronze.filter(before(cutoff))
 
 
-def fit(bronze: DataFrame, cutoff: dict, sim_th: float, dataset: str = "hdfs") -> tuple[TemplateMiner, list[dict], dict]:
+def fit(
+    bronze: DataFrame, cutoff: dict, sim_th: float, dataset: str = "hdfs"
+) -> tuple[TemplateMiner, list[dict], dict]:
     train = train_period(bronze, cutoff).select("line_id", mask_col("message", dataset).alias("masked"))
     distinct = (
-        train.groupBy("masked")
-        .agg(F.min("line_id").alias("first"), F.count("*").alias("n"))
-        .orderBy("first")
-        .collect()
+        train.groupBy("masked").agg(F.min("line_id").alias("first"), F.count("*").alias("n")).orderBy("first").collect()
     )
     miner = TemplateMiner(config=miner_config(sim_th, dataset))
     for row in distinct:
@@ -177,20 +177,27 @@ def benchmark(spark, bronze, miner, templates, n_lines: int, dataset: str = "hdf
     results = {}
     for method in METHODS:
         start = time.perf_counter()
-        tag_lines(spark, bronze, miner, templates, method, dataset).select(
-            "line_id", "event_id"
-        ).write.format("noop").mode("overwrite").save()
+        tag_lines(spark, bronze, miner, templates, method, dataset).select("line_id", "event_id").write.format(
+            "noop"
+        ).mode("overwrite").save()
         secs = time.perf_counter() - start
         results[method] = {"seconds": round(secs, 1), "lines_per_s": round(n_lines / secs)}
         print(f"benchmark {method}: {secs:.1f}s", flush=True)
 
-    tagged = {m: tag_lines(spark, bronze, miner, templates, m, dataset).select("line_id", F.col("event_id").alias(m)) for m in METHODS}
+    tagged = {
+        m: tag_lines(spark, bronze, miner, templates, m, dataset).select("line_id", F.col("event_id").alias(m))
+        for m in METHODS
+    }
     both = tagged["dict"].join(tagged["regex"], "line_id").join(tagged["udf"], "line_id")
-    agree = both.agg(
-        F.sum((F.col("dict") != F.col("udf")).cast("int")).alias("dict_vs_udf"),
-        F.sum((F.col("dict") != F.col("regex")).cast("int")).alias("dict_vs_regex"),
-        F.sum((F.col("udf") != F.col("regex")).cast("int")).alias("udf_vs_regex"),
-    ).first().asDict()
+    agree = (
+        both.agg(
+            F.sum((F.col("dict") != F.col("udf")).cast("int")).alias("dict_vs_udf"),
+            F.sum((F.col("dict") != F.col("regex")).cast("int")).alias("dict_vs_regex"),
+            F.sum((F.col("udf") != F.col("regex")).cast("int")).alias("udf_vs_regex"),
+        )
+        .first()
+        .asDict()
+    )
     results["disagreements"] = agree
     return results
 
@@ -207,7 +214,9 @@ def run(dataset: str, do_benchmark: bool) -> None:
         sim_th = cfg["drain_sim_th"]
         # Normally templates are learned on the training period only; "all" fits them on the
         # whole log, the benchmark habit this project measures rather than follows.
-        fit_cut = {"ts": "9999-12-31T00:00:00", "line_id": 0} if cfg.get("parser_fit") == "all" else cutoffs["val_start"]
+        fit_cut = (
+            {"ts": "9999-12-31T00:00:00", "line_id": 0} if cfg.get("parser_fit") == "all" else cutoffs["val_start"]
+        )
         miner, templates, fit_stats = fit(bronze, fit_cut, sim_th, dataset)
         fit_stats["parser_fit"] = cfg.get("parser_fit", "train")
         fit_stats["drain_sim_th"] = sim_th
@@ -243,7 +252,9 @@ def run(dataset: str, do_benchmark: bool) -> None:
 
     by_period = {
         r["period"]: {"lines": r["lines"], "unk": r["unk"], "unk_rate": round(r["unk"] / r["lines"], 6)}
-        for r in lines.groupBy(period(cutoffs).alias("period")).agg(F.count("*").alias("lines"), F.sum(unk).alias("unk")).collect()
+        for r in lines.groupBy(period(cutoffs).alias("period"))
+        .agg(F.count("*").alias("lines"), F.sum(unk).alias("unk"))
+        .collect()
     }
     per_hour = [
         r.asDict()

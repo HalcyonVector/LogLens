@@ -1,0 +1,14 @@
+line-length = 120
+target-version = "py312"
+extend-exclude = ["*.md"]
+
+[lint]
+# Pyflakes, pycodestyle errors, import order, likely bugs, outdated syntax
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+ignore = [
+  "B905", # zip() without strict=: lengths match by construction here
+  "E731", # short chart-scale lambdas read better inline
+]
+
+[lint.per-file-ignores]
+"src/loglens/stream.py" = ["E402"] # thread limits must be set before numpy is imported

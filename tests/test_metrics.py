@@ -1,9 +1,8 @@
 import numpy as np
+import pandas as pd
 
 from loglens.baselines import label_conflicts, random_split
 from loglens.metrics import best_f1_threshold, evaluate, prf
-
-import pandas as pd
 
 
 def test_prf_counts():

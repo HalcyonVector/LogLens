@@ -29,7 +29,14 @@ from sklearn.metrics import average_precision_score
 from loglens import config, runlog
 from loglens.baselines import SCORERS, load
 from loglens.lstm import (
-    PUBLISHED, SEEDS, build_ctx, checkpoint_clear, checkpoint_load, checkpoint_save, fit_and_score, sequences,
+    PUBLISHED,
+    SEEDS,
+    build_ctx,
+    checkpoint_clear,
+    checkpoint_load,
+    checkpoint_save,
+    fit_and_score,
+    sequences,
 )
 from loglens.metrics import evaluate
 
@@ -53,39 +60,61 @@ def subsample(split: np.ndarray, fraction: float, seed: int = SEED) -> np.ndarra
 def score(y, s, split) -> dict:
     va, te = split == "val", split == "test"
     m = evaluate(y[va], s[va], y[te], s[te])
-    return {"f1": m["f1"], "precision": m["precision"], "recall": m["recall"],
-            "pr_auc": round(float(average_precision_score(y[te], s[te])), 6), "fpr": m["fpr"]}
+    return {
+        "f1": m["f1"],
+        "precision": m["precision"],
+        "recall": m["recall"],
+        "pr_auc": round(float(average_precision_score(y[te], s[te])), 6),
+        "fpr": m["fpr"],
+    }
 
 
 def run(dataset: str, reuse_lstm: bool = False) -> None:
     df = load(dataset)
     X = np.stack(df["counts"].to_numpy()).astype(np.float32)
     y = df["label"].to_numpy().astype(int)
-    base = {"X": X, "y": y, "n_warn": df["n_warn"].to_numpy(), "seq_hash": df["seq_hash"].to_numpy(),
-            "count_hash": df["count_hash"].to_numpy()}
+    base = {
+        "X": X,
+        "y": y,
+        "n_warn": df["n_warn"].to_numpy(),
+        "seq_hash": df["seq_hash"].to_numpy(),
+        "count_hash": df["count_hash"].to_numpy(),
+    }
     chrono = df["split"].to_numpy()
 
     previous = {}
     path = config.DASHBOARD / f"{dataset}_ablation.json"
     if reuse_lstm and path.exists():
-        previous = {r["fraction"]: r for r in json.loads(path.read_text())["rows"] if r["model"] == "deeplog_end_logprob"}
+        previous = {
+            r["fraction"]: r for r in json.loads(path.read_text())["rows"] if r["model"] == "deeplog_end_logprob"
+        }
 
     rows = []
     for frac in FRACTIONS:
         n_train = int((subsample(chrono, frac) == "train").sum())
         for name in BASELINES:
             draws = []
-            for seed in (BASELINE_DRAWS if frac < 1.0 else BASELINE_DRAWS[:1]):  # 100% is the same set every time
+            for seed in BASELINE_DRAWS if frac < 1.0 else BASELINE_DRAWS[:1]:  # 100% is the same set every time
                 split = subsample(chrono, frac, seed)
                 s, _ = SCORERS[name]({**base, "split": split})
                 draws.append(score(y, s, split))
             f1s = [d["f1"] for d in draws]
-            r = {"model": name, "fraction": frac, "train_sessions": n_train,
-                 "f1": round(float(np.mean(f1s)), 6), "f1_min": min(f1s), "f1_max": max(f1s),
-                 "pr_auc": round(float(np.mean([d["pr_auc"] for d in draws])), 6), "draws": draws}
+            r = {
+                "model": name,
+                "fraction": frac,
+                "train_sessions": n_train,
+                "f1": round(float(np.mean(f1s)), 6),
+                "f1_min": min(f1s),
+                "f1_max": max(f1s),
+                "pr_auc": round(float(np.mean([d["pr_auc"] for d in draws])), 6),
+                "draws": draws,
+            }
             rows.append(r)
-            print(f"{frac:>5.0%} {name:9s} F1={r['f1']:.3f} (range {r['f1_min']:.3f} to {r['f1_max']:.3f}) "
-                  f"PR-AUC={r['pr_auc']:.3f}", flush=True)
+            print(
+                f"{frac:>5.0%} {name:9s} F1={r['f1']:.3f} (range {r['f1_min']:.3f} to {r['f1_max']:.3f}) "
+                f"PR-AUC={r['pr_auc']:.3f}",
+                flush=True,
+            )
 
         if frac in previous:
             r = previous[frac]
@@ -97,8 +126,12 @@ def run(dataset: str, reuse_lstm: bool = False) -> None:
             if saved is None:
                 split = subsample(chrono, frac)
                 res = fit_and_score(ctx, sequences(ctx, end=True), split, {"end": True, **PUBLISHED}, SEEDS[0])
-                saved = {**score(y, res["s_nll"], split), "train_windows": res["train_windows"],
-                         "epochs": res["info"]["epochs"], "train_s": res["train_s"]}
+                saved = {
+                    **score(y, res["s_nll"], split),
+                    "train_windows": res["train_windows"],
+                    "epochs": res["info"]["epochs"],
+                    "train_s": res["train_s"],
+                }
                 checkpoint_save(key, saved)
             r = {"model": "deeplog_end_logprob", "fraction": frac, "train_sessions": n_train, **saved}
         rows.append(r)

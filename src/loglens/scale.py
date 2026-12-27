@@ -100,7 +100,11 @@ def run_one(dataset: str, path: Path, work: Path, n_expected: int) -> dict:
             miner = TemplateMiner(config=miner_config(cfg["drain_sim_th"], dataset))
             for r in distinct:
                 miner.add_log_message(r["m"])
-            return miner, {c.cluster_id: f"T{i:04d}" for i, c in enumerate(miner.drain.clusters, start=1)}, len(distinct)
+            return (
+                miner,
+                {c.cluster_id: f"T{i:04d}" for i, c in enumerate(miner.drain.clusters, start=1)},
+                len(distinct),
+            )
         templates = json.loads((config.SILVER / f"{dataset}_templates.json").read_text())
         miner = load_miner((config.SILVER / f"{dataset}_drain.pkl").read_bytes(), cfg["drain_sim_th"], dataset)
         return miner, {t["cluster_id"]: t["event_id"] for t in templates}, None
@@ -146,10 +150,14 @@ def run_one(dataset: str, path: Path, work: Path, n_expected: int) -> dict:
     def gold():
         if cfg["session"]["kind"] == "block":
             ev = s.select("line_id", "ts", "event_id", F.explode(block_ids("message")).alias("key"))
-            g = ev.groupBy("key").agg(
-                F.sort_array(F.collect_list(F.struct("ts", "line_id", "event_id"))).alias("seq"),
-                F.count("*").alias("n"),
-            ).select("key", F.col("seq.event_id").alias("events"), "n")
+            g = (
+                ev.groupBy("key")
+                .agg(
+                    F.sort_array(F.collect_list(F.struct("ts", "line_id", "event_id"))).alias("seq"),
+                    F.count("*").alias("n"),
+                )
+                .select("key", F.col("seq.event_id").alias("events"), "n")
+            )
         else:
             ev = s.withColumn("key", F.date_format("ts", "yyyy-MM-dd HH"))
             g = ev.groupBy("key").agg(
@@ -157,8 +165,11 @@ def run_one(dataset: str, path: Path, work: Path, n_expected: int) -> dict:
                 F.max((F.col("alert") != "-").cast("int")).alias("label"),
                 F.sum((F.col("alert") != "-").cast("int")).alias("alert_lines"),
             )
-        counts = ev.groupBy("key", "event_id").count().groupBy("key").agg(
-            F.map_from_entries(F.collect_list(F.struct("event_id", "count"))).alias("counts")
+        counts = (
+            ev.groupBy("key", "event_id")
+            .count()
+            .groupBy("key")
+            .agg(F.map_from_entries(F.collect_list(F.struct("event_id", "count"))).alias("counts"))
         )
         g.join(counts, "key").write.parquet(str(work / "gold"))
         return spark.read.parquet(str(work / "gold"))
@@ -167,7 +178,9 @@ def run_one(dataset: str, path: Path, work: Path, n_expected: int) -> dict:
     sessions = g.count()
     extra = {}
     if "alert" in cfg["fields"]:
-        extra = g.agg(F.sum("label").alias("anomalous_windows"), F.sum("alert_lines").alias("alert_lines")).first().asDict()
+        extra = (
+            g.agg(F.sum("label").alias("anomalous_windows"), F.sum("alert_lines").alias("alert_lines")).first().asDict()
+        )
     unk = s.filter(F.col("event_id") == UNK).count()
     timings["total_s"] = round(sum(v for k, v in timings.items() if k.endswith("_s")), 1)
     out = {

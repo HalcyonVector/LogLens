@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "dashboard"
 OUT = ROOT / "docs" / "index.html"
+ASSETS = Path(__file__).resolve().parent / "dashboard"  # the page's stylesheet and script, inlined at build time
 REPO = "https://github.com/HalcyonVector/LogLens"
 
 
@@ -36,6 +37,9 @@ DRILL = load("drilldown")
 PARSING = load("parsing")
 SWEEP = load("parse_sweep")
 
+CSS = (ASSETS / "page.css").read_text(encoding="utf-8")
+JS = (ASSETS / "page.js").read_text(encoding="utf-8")
+
 BEST = EV["best_lstm"]
 
 # Display name, family. Family picks the colour everywhere on the page.
@@ -52,7 +56,12 @@ META = {
     "logbert_topg": ("LogBERT-lite, top-g", "sequence"),
     "logbert_end_logprob": ("LogBERT-lite + END, log-prob", "sequence"),
 }
-FAMILY_LABEL = {"count": "Count model", "sequence": "Sequence model", "supervised": "Supervised reference", "naive": "Rule or lookup"}
+FAMILY_LABEL = {
+    "count": "Count model",
+    "sequence": "Sequence model",
+    "supervised": "Supervised reference",
+    "naive": "Rule or lookup",
+}
 
 
 def esc(s) -> str:
@@ -109,12 +118,19 @@ def leaderboard() -> str:
             m = M[k]
             name, fam = META[k]
             v, (c0, c1) = m[metric], m["ci"][metric]
-            x = lambda t: 100 * (max(lo, min(hi, t)) - lo) / (hi - lo)
+            x = lambda t, lo=lo, hi=hi: 100 * (max(lo, min(hi, t)) - lo) / (hi - lo)
             cut = v < lo
-            t = tip(name, [("F1", f"{m['f1']:.3f}  [{m['ci']['f1'][0]:.3f} to {m['ci']['f1'][1]:.3f}]"),
-                           ("PR-AUC", f"{m['pr_auc']:.3f}"), ("Precision", f"{m['precision']:.3f}"),
-                           ("Recall", f"{m['recall']:.3f}"), ("False alarms", n(m["fp"])),
-                           ("Missed anomalies", n(m["fn"]))])
+            t = tip(
+                name,
+                [
+                    ("F1", f"{m['f1']:.3f}  [{m['ci']['f1'][0]:.3f} to {m['ci']['f1'][1]:.3f}]"),
+                    ("PR-AUC", f"{m['pr_auc']:.3f}"),
+                    ("Precision", f"{m['precision']:.3f}"),
+                    ("Recall", f"{m['recall']:.3f}"),
+                    ("False alarms", n(m["fp"])),
+                    ("Missed anomalies", n(m["fn"])),
+                ],
+            )
             body.append(
                 f'<div class="lb-row{" is-best" if k in ("pca", BEST) else ""}" tabindex="0" data-tip="{t}">'
                 f'<div class="lb-name"><span class="key fam-{fam}"></span>{esc(name)}</div>'
@@ -157,11 +173,13 @@ def waffle(key: str, other: str) -> str:
         ("neither", ov["neither"], "Neither", "w-none"),
     ]
     cells = []
-    for key, count, label, cls in groups:
+    for _key, count, label, cls in groups:
         t = tip(label, [("Test anomalies", n(count)), ("Share", pct(count / ov["anomalies"]))])
-        cells.append(f'<span class="w {cls}" style="--n:{count}" data-tip="{t}" tabindex="0" aria-label="{esc(label)}: {count}"></span>')
+        cells.append(
+            f'<span class="w {cls}" style="--n:{count}" data-tip="{t}" tabindex="0" aria-label="{esc(label)}: {count}"></span>'
+        )
     squares = []
-    for key, count, label, cls in groups:
+    for _key, count, _label, cls in groups:
         squares.extend([cls] * count)
     svg_cells = []
     cols = 62
@@ -175,7 +193,7 @@ def waffle(key: str, other: str) -> str:
     )
     return f"""
 <figure class="waffle">
-  <svg viewBox="0 0 {cols * 8} {rows_n * 8}" role="img" aria-label="{ov['anomalies']} test anomalies, one square each: {ov['both']} caught by both models, {ov['only_a']} only by PCA, {ov['only_b']} only by {esc(other)}, {ov['neither']} by neither.">{"".join(svg_cells)}</svg>
+  <svg viewBox="0 0 {cols * 8} {rows_n * 8}" role="img" aria-label="{ov["anomalies"]} test anomalies, one square each: {ov["both"]} caught by both models, {ov["only_a"]} only by PCA, {ov["only_b"]} only by {esc(other)}, {ov["neither"]} by neither.">{"".join(svg_cells)}</svg>
   <ul class="legend">{legend}</ul>
 </figure>
 <div class="hit-strip">{"".join(cells)}</div>"""
@@ -212,16 +230,32 @@ def gap_bars() -> str:
 
 
 def unseen_dumbbell() -> str:
-    b, l = BASE["results"]["chrono"], LSTM
+    b, lstm = BASE["results"]["chrono"], LSTM
     rows = [
         ("pca", b["pca"]["f1"], b["pca"]["unseen_only"]["f1"]),
         ("lightgbm", b["lightgbm"]["f1"], b["lightgbm"]["unseen_only"]["f1"]),
         ("iforest", b["iforest"]["f1"], b["iforest"]["unseen_only"]["f1"]),
         ("seq_lookup", b["seq_lookup"]["f1"], b["seq_lookup"]["unseen_only"]["f1"]),
-        ("deeplog_topg", l["deeplog"]["results"]["chrono"]["summary"]["f1"]["mean"], l["deeplog"]["results"]["chrono"]["summary"]["unseen_f1"]["mean"]),
-        ("deeplog_end_tuned_logprob", l["deeplog_end_tuned"]["results"]["chrono"]["summary"]["nll_f1"]["mean"], l["deeplog_end_tuned"]["results"]["chrono"]["summary"]["nll_unseen_f1"]["mean"]),
-        ("logbert_topg", LOGBERT["logbert"]["results"]["chrono"]["summary"]["f1"]["mean"], LOGBERT["logbert"]["results"]["chrono"]["summary"]["unseen_f1"]["mean"]),
-        ("logbert_end_logprob", LOGBERT["logbert_end"]["results"]["chrono"]["summary"]["nll_f1"]["mean"], LOGBERT["logbert_end"]["results"]["chrono"]["summary"]["nll_unseen_f1"]["mean"]),
+        (
+            "deeplog_topg",
+            lstm["deeplog"]["results"]["chrono"]["summary"]["f1"]["mean"],
+            lstm["deeplog"]["results"]["chrono"]["summary"]["unseen_f1"]["mean"],
+        ),
+        (
+            "deeplog_end_tuned_logprob",
+            lstm["deeplog_end_tuned"]["results"]["chrono"]["summary"]["nll_f1"]["mean"],
+            lstm["deeplog_end_tuned"]["results"]["chrono"]["summary"]["nll_unseen_f1"]["mean"],
+        ),
+        (
+            "logbert_topg",
+            LOGBERT["logbert"]["results"]["chrono"]["summary"]["f1"]["mean"],
+            LOGBERT["logbert"]["results"]["chrono"]["summary"]["unseen_f1"]["mean"],
+        ),
+        (
+            "logbert_end_logprob",
+            LOGBERT["logbert_end"]["results"]["chrono"]["summary"]["nll_f1"]["mean"],
+            LOGBERT["logbert_end"]["results"]["chrono"]["summary"]["nll_unseen_f1"]["mean"],
+        ),
     ]
     lo, hi = 0.5, 1.0
     x = lambda v: 100 * (max(lo, min(hi, v)) - lo) / (hi - lo)
@@ -229,16 +263,27 @@ def unseen_dumbbell() -> str:
     for k, all_f1, un in rows:
         name, fam = META[k]
         a, u = x(all_f1), x(un)
-        t = tip(name, [("F1, all test sessions", f"{all_f1:.3f}"), ("F1, never-seen sequences", f"{un:.3f}"), ("Change", f"{un - all_f1:+.3f}")])
+        t = tip(
+            name,
+            [
+                ("F1, all test sessions", f"{all_f1:.3f}"),
+                ("F1, never-seen sequences", f"{un:.3f}"),
+                ("Change", f"{un - all_f1:+.3f}"),
+            ],
+        )
         out.append(
             f'<div class="lb-row" tabindex="0" data-tip="{t}"><div class="lb-name"><span class="key fam-{fam}"></span>{esc(name)}</div>'
             f'<div class="lb-track"><span class="db-line" style="left:{min(a, u):.2f}%;width:{abs(a - u):.2f}%"></span>'
             f'<span class="db-all" style="left:{a:.2f}%"></span><span class="lb-dot fam-{fam}" style="left:{u:.2f}%"></span></div>'
             f'<div class="lb-val num">{un:.3f}</div></div>'
         )
-    ticks = "".join(f'<span style="left:{100 * (t - lo) / (hi - lo):.2f}%">{t:.1f}</span>' for t in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0))
-    return (f'<div class="lb">{"".join(out)}<div class="lb-axis"><div></div><div class="lb-ticks">{ticks}</div><div></div></div></div>'
-            '<ul class="legend inline"><li><span class="sw ring"></span>F1 on every test session</li><li><span class="sw dot"></span>F1 on the 1,699 never-seen sequences</li></ul>')
+    ticks = "".join(
+        f'<span style="left:{100 * (t - lo) / (hi - lo):.2f}%">{t:.1f}</span>' for t in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+    )
+    return (
+        f'<div class="lb">{"".join(out)}<div class="lb-axis"><div></div><div class="lb-ticks">{ticks}</div><div></div></div></div>'
+        '<ul class="legend inline"><li><span class="sw ring"></span>F1 on every test session</li><li><span class="sw dot"></span>F1 on the 1,699 never-seen sequences</li></ul>'
+    )
 
 
 def alerts_bars() -> str:
@@ -250,15 +295,24 @@ def alerts_bars() -> str:
         name, fam = META[k]
         a, f = per[k]["alerts_per_hour"], per[k]["false_alarms_per_hour"]
         tpw, fpw = 100 * (a - f) / hi, 100 * f / hi
-        t = tip(name, [("Alerts per hour", n(a, 1)), ("of which false", n(f, 1)), ("False alarms per 1,000 normal sessions", n(per[k]["false_alarms_per_1000_normal"], 2))])
+        t = tip(
+            name,
+            [
+                ("Alerts per hour", n(a, 1)),
+                ("of which false", n(f, 1)),
+                ("False alarms per 1,000 normal sessions", n(per[k]["false_alarms_per_1000_normal"], 2)),
+            ],
+        )
         out.append(
             f'<div class="lb-row" tabindex="0" data-tip="{t}"><div class="lb-name"><span class="key fam-{fam}"></span>{esc(name)}</div>'
             f'<div class="st-track"><span class="st-true fam-{fam}" style="width:{tpw:.2f}%"></span>'
             f'<span class="st-false fam-{fam}" style="width:{fpw:.2f}%"></span></div>'
             f'<div class="lb-val num">{a:,.0f}</div></div>'
         )
-    return (f'<div class="lb">{"".join(out)}</div>'
-            '<ul class="legend inline"><li><span class="sw solid"></span>Alerts on real anomalies</li><li><span class="sw hatch"></span>False alarms</li></ul>')
+    return (
+        f'<div class="lb">{"".join(out)}</div>'
+        '<ul class="legend inline"><li><span class="sw solid"></span>Alerts on real anomalies</li><li><span class="sw hatch"></span>False alarms</li></ul>'
+    )
 
 
 def timeline(W: int = 816, H: int = 290, R: int = 140, cls: str = "desk", every: int = 1) -> str:
@@ -278,9 +332,15 @@ def timeline(W: int = 816, H: int = 290, R: int = 140, cls: str = "desk", every:
     tick = max(step, round(ymax / 4 / step) * step)
     X = lambda i: L + (W - L - R) * (i / max(1, len(hours) - 1))
     Y = lambda v: T + (H - T - B) * (1 - v / ymax)
-    grid = "".join(f'<line class="grid" x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/><text class="tick" x="{L - 8}" y="{Y(v) + 4:.1f}" text-anchor="end">{int(v):,}</text>'
-                   for v in [tick * i for i in range(0, int(ymax // tick) + 1)])
-    xl = "".join(f'<text class="tick" x="{X(i):.1f}" y="{H - 8}" text-anchor="middle">{datetime.fromisoformat(h).strftime("%H:00")}</text>' for i, h in enumerate(hours) if i % every == 0)
+    grid = "".join(
+        f'<line class="grid" x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/><text class="tick" x="{L - 8}" y="{Y(v) + 4:.1f}" text-anchor="end">{int(v):,}</text>'
+        for v in [tick * i for i in range(0, int(ymax // tick) + 1)]
+    )
+    xl = "".join(
+        f'<text class="tick" x="{X(i):.1f}" y="{H - 8}" text-anchor="middle">{datetime.fromisoformat(h).strftime("%H:00")}</text>'
+        for i, h in enumerate(hours)
+        if i % every == 0
+    )
 
     def path(vals):
         return "M" + " L".join(f"{X(i):.1f},{Y(v):.1f}" for i, v in enumerate(vals))
@@ -290,7 +350,9 @@ def timeline(W: int = 816, H: int = 290, R: int = 140, cls: str = "desk", every:
     for k, vals in series.items():
         fam = META[k][1]
         lines.append(f'<path class="ln fam-{fam}" d="{path(vals)}"/>')
-        lines.append("".join(f'<circle class="pt fam-{fam}" cx="{X(i):.1f}" cy="{Y(v):.1f}" r="4"/>' for i, v in enumerate(vals)))
+        lines.append(
+            "".join(f'<circle class="pt fam-{fam}" cx="{X(i):.1f}" cy="{Y(v):.1f}" r="4"/>' for i, v in enumerate(vals))
+        )
         ends.append(("PCA alerts" if k == "pca" else "LSTM alerts", vals[-1], f"fam-{fam}"))
     # Direct end labels, spaced so they never overlap.
     ends.sort(key=lambda e: Y(e[1]))
@@ -317,8 +379,15 @@ def latency_chart() -> str:
             continue
         name, fam = META[k]
         s = lat[k]["seconds"]
-        t = tip(name, [("Median time to alert", dur(s["p50"])), ("10th to 90th percentile", f"{dur(s['p10'])} to {dur(s['p90'])}"),
-                       ("Alert within a minute", pct(lat[k]["within_1_minute"], 0)), ("Median events seen", n(lat[k]["events"]["p50"]))])
+        t = tip(
+            name,
+            [
+                ("Median time to alert", dur(s["p50"])),
+                ("10th to 90th percentile", f"{dur(s['p10'])} to {dur(s['p90'])}"),
+                ("Alert within a minute", pct(lat[k]["within_1_minute"], 0)),
+                ("Median events seen", n(lat[k]["events"]["p50"])),
+            ],
+        )
         out.append(
             f'<div class="lb-row" tabindex="0" data-tip="{t}"><div class="lb-name"><span class="key fam-{fam}"></span>{esc(name)}</div>'
             f'<div class="lb-track"><span class="lb-ci fam-{fam}" style="left:{x(s["p10"]):.2f}%;width:{max(0.8, x(s["p90"]) - x(s["p10"])):.2f}%"></span>'
@@ -328,9 +397,11 @@ def latency_chart() -> str:
     marks = [(1, "1 s"), (60, "1 min"), (600, "10 min"), (3600, "1 h"), (6 * 3600, "6 h"), (24 * 3600, "24 h")]
     ticks = "".join(f'<span style="left:{x(s):.2f}%">{lab}</span>' for s, lab in marks)
     tx = x(tout["timeout_s"])
-    return (f'<div class="lb lat"><div class="lat-timeout{" flip" if tx > 55 else ""}" style="--x:{tx:.2f}"><span>idle timeout {dur(tout["timeout_s"])}</span></div>'
-            f'{"".join(out)}<div class="lb-axis"><div></div><div class="lb-ticks">{ticks}</div><div></div></div></div>'
-            '<ul class="legend inline"><li><span class="sw dot"></span>Median time from a session\'s first event to the alert</li><li><span class="sw bar"></span>10th to 90th percentile</li></ul>')
+    return (
+        f'<div class="lb lat"><div class="lat-timeout{" flip" if tx > 55 else ""}" style="--x:{tx:.2f}"><span>idle timeout {dur(tout["timeout_s"])}</span></div>'
+        f'{"".join(out)}<div class="lb-axis"><div></div><div class="lb-ticks">{ticks}</div><div></div></div></div>'
+        '<ul class="legend inline"><li><span class="sw dot"></span>Median time from a session\'s first event to the alert</li><li><span class="sw bar"></span>10th to 90th percentile</li></ul>'
+    )
 
 
 def ablation_chart(W: int = 816, H: int = 300, R: int = 170, cls: str = "desk") -> str:
@@ -340,14 +411,19 @@ def ablation_chart(W: int = 816, H: int = 300, R: int = 170, cls: str = "desk") 
     X = lambda f: L + (W - L - R) * (math.log10(f) - math.log10(fr[0])) / (math.log10(fr[-1]) - math.log10(fr[0]))
     lo = 0.5
     Y = lambda v: T + (H - T - B) * (1 - (max(lo, v) - lo) / (1 - lo))
-    grid = "".join(f'<line class="grid" x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/><text class="tick" x="{L - 8}" y="{Y(v) + 4:.1f}" text-anchor="end">{v:.1f}</text>' for v in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0))
+    grid = "".join(
+        f'<line class="grid" x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/><text class="tick" x="{L - 8}" y="{Y(v) + 4:.1f}" text-anchor="end">{v:.1f}</text>'
+        for v in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+    )
     xl = "".join(f'<text class="tick" x="{X(f):.1f}" y="{H - 10}" text-anchor="middle">{f:.0%}</text>' for f in fr)
     names = {"pca": "PCA", "lightgbm": "LightGBM", "iforest": "Isolation Forest", "deeplog_end_logprob": "LSTM + END"}
     fams = {"pca": "count", "lightgbm": "supervised", "iforest": "muted", "deeplog_end_logprob": "sequence"}
     lines, ends = [], []
     for k in ("iforest", "lightgbm", "pca", "deeplog_end_logprob"):
         pts = sorted((r["fraction"], r["f1"], r["train_sessions"]) for r in rows if r["model"] == k)
-        band = sorted((r["fraction"], r.get("f1_min", r["f1"]), r.get("f1_max", r["f1"])) for r in rows if r["model"] == k)
+        band = sorted(
+            (r["fraction"], r.get("f1_min", r["f1"]), r.get("f1_max", r["f1"])) for r in rows if r["model"] == k
+        )
         if any(lo_ != hi_ for _, lo_, hi_ in band):
             up = " L".join(f"{X(f):.1f},{Y(h):.1f}" for f, _, h in band)
             dn = " L".join(f"{X(f):.1f},{Y(l_):.1f}" for f, l_, _ in reversed(band))
@@ -356,15 +432,31 @@ def ablation_chart(W: int = 816, H: int = 300, R: int = 170, cls: str = "desk") 
         lines.append(f'<path class="ln fam-{fams[k]}" d="{d}"/>')
         for f, v, ns in pts:
             rr = next(r for r in rows if r["model"] == k and r["fraction"] == f)
-            extra = [("Range over draws", f"{rr['f1_min']:.3f} to {rr['f1_max']:.3f}")] if "f1_min" in rr and rr["f1_min"] != rr["f1_max"] else []
-            t = tip(names[k], [("Training sessions", n(ns)), ("Share of training period", f"{f:.0%}"), ("Test F1", f"{v:.3f}"), *extra])
-            lines.append(f'<circle class="pt fam-{fams[k]}" cx="{X(f):.1f}" cy="{Y(v):.1f}" r="4"/><circle class="hit" cx="{X(f):.1f}" cy="{Y(v):.1f}" r="12" data-tip="{t}" tabindex="0"/>')
+            extra = (
+                [("Range over draws", f"{rr['f1_min']:.3f} to {rr['f1_max']:.3f}")]
+                if "f1_min" in rr and rr["f1_min"] != rr["f1_max"]
+                else []
+            )
+            t = tip(
+                names[k],
+                [
+                    ("Training sessions", n(ns)),
+                    ("Share of training period", f"{f:.0%}"),
+                    ("Test F1", f"{v:.3f}"),
+                    *extra,
+                ],
+            )
+            lines.append(
+                f'<circle class="pt fam-{fams[k]}" cx="{X(f):.1f}" cy="{Y(v):.1f}" r="4"/><circle class="hit" cx="{X(f):.1f}" cy="{Y(v):.1f}" r="12" data-tip="{t}" tabindex="0"/>'
+            )
         ends.append((names[k], pts[-1][1], f"fam-{fams[k]}"))
     ends.sort(key=lambda e: Y(e[1]))
     placed, last = [], -99
     for label, v, _cls in ends:
         y = max(Y(v) + 4, last + 15)
-        placed.append(f'<text class="endlab" x="{W - R + 10}" y="{y:.1f}">{esc(label)} <tspan class="num">{v:.3f}</tspan></text>')
+        placed.append(
+            f'<text class="endlab" x="{W - R + 10}" y="{y:.1f}">{esc(label)} <tspan class="num">{v:.3f}</tspan></text>'
+        )
         last = y
     return f'<svg class="chart {cls}" viewBox="0 0 {W} {H}" role="img" aria-label="Test F1 against the share of training sessions used">{grid}{xl}{"".join(lines)}{"".join(placed)}</svg>'
 
@@ -382,8 +474,12 @@ def template_table() -> str:
             f'<td><div class="mini"><span style="width:{100 * t["sessions"] / top_s:.1f}%"></span></div><span class="num">{n(t["sessions"])}</span></td>'
             f'<td><div class="mini rate"><span style="width:{100 * rate:.1f}%"></span></div><span class="num">{pct(rate)}</span></td></tr>'
         )
-    return ('<div class="tbl tall"><table class="tpl-table"><thead><tr><th>Event</th><th>Template (learned by Drain3)</th><th>Lines</th>'
-            '<th>Sessions containing it</th><th>Of those, anomalous</th></tr></thead><tbody>' + "".join(body) + "</tbody></table></div>")
+    return (
+        '<div class="tbl tall"><table class="tpl-table"><thead><tr><th>Event</th><th>Template (learned by Drain3)</th><th>Lines</th>'
+        "<th>Sessions containing it</th><th>Of those, anomalous</th></tr></thead><tbody>"
+        + "".join(body)
+        + "</tbody></table></div>"
+    )
 
 
 def error_list(model: str, kind: str, label: str) -> str:
@@ -391,7 +487,8 @@ def error_list(model: str, kind: str, label: str) -> str:
     items = "".join(
         f'<li><span class="mono">{esc(r["template"])}</span><span class="num lift">{">100" if r["lift"] > 100 else f"{r['lift']:.1f}"}x</span>'
         f'<span class="sub">in {pct(r["share"], 0)} of these sessions vs {pct(r["reference_share"], 1)} of {label}</span></li>'
-        for r in rows if r["lift"]
+        for r in rows
+        if r["lift"]
     )
     return f'<ol class="errs">{items}</ol>'
 
@@ -401,45 +498,74 @@ def pipeline_ribbon() -> str:
     stages = [
         ("Raw log", n(p["raw_lines"]), "lines, 38.7 hours of a 200+ node Hadoop cluster"),
         ("Bronze", n(p["quarantine_rows"]), "lines quarantined; raw = bronze + quarantine"),
-        ("Silver", str(p["templates"]), f"templates, {pct(p['grouping_accuracy'], 2)} grouping accuracy vs LogHub's ground truth"),
+        (
+            "Silver",
+            str(p["templates"]),
+            f"templates, {pct(p['grouping_accuracy'], 2)} grouping accuracy vs LogHub's ground truth",
+        ),
         ("Gold", n(p["sessions"]), f"block sessions, only {n(p['distinct_sequences'])} distinct sequences"),
         ("Checks", f"{p['checks_passed']}/{p['checks_total']}", "pipeline checks passed on the full data"),
     ]
-    return '<ol class="ribbon">' + "".join(
-        f'<li><span class="stage mono">{esc(a)}</span><b class="num">{b}</b><span class="sub">{esc(c)}</span></li>' for a, b, c in stages
-    ) + "</ol>"
+    return (
+        '<ol class="ribbon">'
+        + "".join(
+            f'<li><span class="stage mono">{esc(a)}</span><b class="num">{b}</b><span class="sub">{esc(c)}</span></li>'
+            for a, b, c in stages
+        )
+        + "</ol>"
+    )
 
 
 def censoring() -> str:
     """How the end of the log cuts the test period short."""
     tm = {t["event_id"]: t for t in EV["templates"]}
     ntr, nte = PIPE["per_split"]["train"]["sessions"], PIPE["per_split"]["test"]["sessions"]
-    picks = [("T05", "Deleting block"), ("T07", "Served block"), ("T08", "Got exception while serving"), ("T10", "Verification succeeded")]
+    picks = [
+        ("T05", "Deleting block"),
+        ("T07", "Served block"),
+        ("T08", "Got exception while serving"),
+        ("T10", "Verification succeeded"),
+    ]
     out = []
     for e, label in picks:
         if e not in tm:
             continue
         a, b = tm[e]["train_sessions"] / ntr, tm[e]["test_sessions"] / nte
-        t = tip(label, [("Training sessions containing it", pct(a)), ("Test sessions containing it", pct(b)), ("Template", tm[e]["template"])])
+        t = tip(
+            label,
+            [
+                ("Training sessions containing it", pct(a)),
+                ("Test sessions containing it", pct(b)),
+                ("Template", tm[e]["template"]),
+            ],
+        )
         out.append(
             f'<div class="cz-row" tabindex="0" data-tip="{t}"><div class="lb-name mono">{esc(label)}</div>'
             f'<div class="cz-bars"><span class="cz-a" style="width:{100 * a:.1f}%"></span><span class="cz-b" style="width:{100 * b:.1f}%"></span></div>'
             f'<div class="cz-val num">{pct(a, 0)} <span>→</span> {pct(b, 0)}</div></div>'
         )
-    return ('<div class="cz">' + "".join(out) + '</div><ul class="legend inline"><li><span class="sw cz-a"></span>Training sessions</li>'
-            '<li><span class="sw cz-b"></span>Test sessions</li></ul>')
+    return (
+        '<div class="cz">'
+        + "".join(out)
+        + '</div><ul class="legend inline"><li><span class="sw cz-a"></span>Training sessions</li>'
+        '<li><span class="sw cz-b"></span>Test sessions</li></ul>'
+    )
 
 
 def bench_bars() -> str:
     b = PIPE["matching_benchmark"]
     labels = {"regex": "Spark SQL regex", "udf": "Drain3 in a pandas UDF", "dict": "Lookup join"}
     hi = max(b[k]["seconds"] for k in labels) * 1.1
-    return '<div class="lb small">' + "".join(
-        f'<div class="lb-row" tabindex="0" data-tip="{tip(labels[k], [("Seconds for 11.2M lines", str(b[k]["seconds"])), ("Lines per second", n(b[k]["lines_per_s"]))])}">'
-        f'<div class="lb-name">{labels[k]}</div><div class="st-track"><span class="st-true fam-neutral" style="width:{100 * b[k]["seconds"] / hi:.1f}%"></span></div>'
-        f'<div class="lb-val num">{b[k]["seconds"]:.0f} s</div></div>'
-        for k in ("regex", "udf", "dict")
-    ) + "</div>"
+    return (
+        '<div class="lb small">'
+        + "".join(
+            f'<div class="lb-row" tabindex="0" data-tip="{tip(labels[k], [("Seconds for 11.2M lines", str(b[k]["seconds"])), ("Lines per second", n(b[k]["lines_per_s"]))])}">'
+            f'<div class="lb-name">{labels[k]}</div><div class="st-track"><span class="st-true fam-neutral" style="width:{100 * b[k]["seconds"] / hi:.1f}%"></span></div>'
+            f'<div class="lb-val num">{b[k]["seconds"]:.0f} s</div></div>'
+            for k in ("regex", "udf", "dict")
+        )
+        + "</div>"
+    )
 
 
 def hero_tape() -> str:
@@ -451,11 +577,17 @@ def hero_tape() -> str:
     chips = []
     for i, (e, sc) in enumerate(zip(s["events"], s["surprise"])):
         cls = "chip trig" if i == s["trigger"] else "chip"
-        t = tip(f"{e}  {'(fires here)' if i == s['trigger'] else ''}".strip(), [("Template", names.get(e, e)), ("Surprise (-log p)", f"{sc:.2f}")])
-        chips.append(f'<span class="{cls}" style="--s:{min(1, sc / 8):.3f}" data-tip="{t}" tabindex="0">{esc(e)}</span>')
-    return (f'<div class="tape" aria-label="Event sequence of test session {esc(s["block_id"])}">{"".join(chips)}</div>'
-            f'<p class="tape-cap mono">{esc(s["block_id"])} · labelled anomalous · PCA missed it · the LSTM fired at event {s["trigger"] + 1} of {len(s["events"])}</p>')
-
+        t = tip(
+            f"{e}  {'(fires here)' if i == s['trigger'] else ''}".strip(),
+            [("Template", names.get(e, e)), ("Surprise (-log p)", f"{sc:.2f}")],
+        )
+        chips.append(
+            f'<span class="{cls}" style="--s:{min(1, sc / 8):.3f}" data-tip="{t}" tabindex="0">{esc(e)}</span>'
+        )
+    return (
+        f'<div class="tape" aria-label="Event sequence of test session {esc(s["block_id"])}">{"".join(chips)}</div>'
+        f'<p class="tape-cap mono">{esc(s["block_id"])} · labelled anomalous · PCA missed it · the LSTM fired at event {s["trigger"] + 1} of {len(s["events"])}</p>'
+    )
 
 
 # ---------------------------------------------------------------- BGL --------
@@ -505,11 +637,20 @@ def bgl_grid() -> str:
         for s in BGL_SCHEMES:
             sc = bgl_scores(s, key)
             if sc is None:
-                cells.append(f'<div class="bg-c" data-scheme="{esc(BGL_SCHEMES[s])}"><span class="muted">not run</span></div>')
+                cells.append(
+                    f'<div class="bg-c" data-scheme="{esc(BGL_SCHEMES[s])}"><span class="muted">not run</span></div>'
+                )
                 continue
             c, r = sc
             lo, hi = 100 * min(c, r), 100 * max(c, r)
-            t = tip(f"{name}, {BGL_SCHEMES[s]}", [("F1, time-ordered split", f"{c:.3f}"), ("F1, random split", f"{r:.3f}"), ("Random minus time-ordered", f"{(r - c) * 100:+.1f} points")])
+            t = tip(
+                f"{name}, {BGL_SCHEMES[s]}",
+                [
+                    ("F1, time-ordered split", f"{c:.3f}"),
+                    ("F1, random split", f"{r:.3f}"),
+                    ("Random minus time-ordered", f"{(r - c) * 100:+.1f} points"),
+                ],
+            )
             cells.append(
                 f'<div class="bg-c" tabindex="0" data-scheme="{esc(BGL_SCHEMES[s])}" data-tip="{t}"><div class="bg-track">'
                 f'<span class="db-line" style="left:{lo:.1f}%;width:{hi - lo:.1f}%"></span>'
@@ -519,9 +660,13 @@ def bgl_grid() -> str:
             )
         rows.append(f'<div class="bg-n"><span class="key fam-{fam}"></span>{esc(name)}</div>{"".join(cells)}')
     ticks = "".join(f'<span style="left:{v * 100:.0f}%">{v:.1f}</span>' for v in (0, 0.5, 1.0))
-    axis = '<div class="bg-n"></div>' + "".join(f'<div class="bg-c"><div class="lb-ticks">{ticks}</div></div>' for _ in BGL_SCHEMES)
-    return (f'<div class="bg"><div class="bg-n"></div>{head}{"".join(rows)}{axis}</div>'
-            '<ul class="legend inline"><li><span class="sw dot"></span>F1 on a time-ordered split</li><li><span class="sw ring"></span>F1 on a random split</li></ul>')
+    axis = '<div class="bg-n"></div>' + "".join(
+        f'<div class="bg-c"><div class="lb-ticks">{ticks}</div></div>' for _ in BGL_SCHEMES
+    )
+    return (
+        f'<div class="bg"><div class="bg-n"></div>{head}{"".join(rows)}{axis}</div>'
+        '<ul class="legend inline"><li><span class="sw dot"></span>F1 on a time-ordered split</li><li><span class="sw ring"></span>F1 on a random split</li></ul>'
+    )
 
 
 def bgl_categories() -> str:
@@ -536,7 +681,9 @@ def bgl_categories() -> str:
         cells = []
         for p in ("train", "val", "test"):
             share = c[p] / max(1, tot[p])
-            cells.append(f'<td><div class="mini rate"><span style="width:{100 * share:.1f}%"></span></div><span class="num">{pct(share, 0) if c[p] else "none"}</span></td>')
+            cells.append(
+                f'<td><div class="mini rate"><span style="width:{100 * share:.1f}%"></span></div><span class="num">{pct(share, 0) if c[p] else "none"}</span></td>'
+            )
         flag = ' <span class="tag">new after training</span>' if c["train"] == 0 and c["test"] > 0 else ""
         body.append(f'<tr><td class="mono">{esc(c["alert"])}{flag}</td>{"".join(cells)}</tr>')
     return f'<div class="tbl"><table>{head}<tbody>{"".join(body)}</tbody></table></div>'
@@ -552,7 +699,13 @@ def bgl_unk() -> str:
         for p, label in (("train", "training"), ("val", "validation"), ("test", "test")):
             v = u.get(p, 0)
             ga = pe["by_period"][p]["grouping_accuracy"] if pe else None
-            t = tip(f"{BGL_SCHEMES[s]}, {label} period", [("Lines the parser cannot name", pct(v)), ("Grouping accuracy vs Loghub-2.0", pct(ga) if ga is not None else "n/a")])
+            t = tip(
+                f"{BGL_SCHEMES[s]}, {label} period",
+                [
+                    ("Lines the parser cannot name", pct(v)),
+                    ("Grouping accuracy vs Loghub-2.0", pct(ga) if ga is not None else "n/a"),
+                ],
+            )
             out.append(
                 f'<div class="lb-row" tabindex="0" data-tip="{t}"><div class="lb-name">{esc(BGL_SCHEMES[s])} <span class="muted">· {label}</span></div>'
                 f'<div class="st-track"><span class="st-true fam-neutral" style="width:{max(0.4, 100 * v):.1f}%"></span></div>'
@@ -565,9 +718,18 @@ def bgl_recipe() -> str:
     """LightGBM on 20-line windows, from the honest setup to the benchmark recipe."""
     try:
         steps = [
-            ("Parser fitted on training data, time-ordered split", BGL["bgl_20ev"]["baselines"]["results"]["chrono"]["lightgbm"]["f1"]),
-            ("Parser fitted on training data, random split", BGL["bgl_20ev"]["baselines"]["results"]["random"]["lightgbm"]["f1"]),
-            ("Parser fitted on the whole log, random split", BGL["bgl_20ev_allfit"]["baselines"]["results"]["random"]["lightgbm"]["f1"]),
+            (
+                "Parser fitted on training data, time-ordered split",
+                BGL["bgl_20ev"]["baselines"]["results"]["chrono"]["lightgbm"]["f1"],
+            ),
+            (
+                "Parser fitted on training data, random split",
+                BGL["bgl_20ev"]["baselines"]["results"]["random"]["lightgbm"]["f1"],
+            ),
+            (
+                "Parser fitted on the whole log, random split",
+                BGL["bgl_20ev_allfit"]["baselines"]["results"]["random"]["lightgbm"]["f1"],
+            ),
         ]
     except (TypeError, KeyError):
         return ""
@@ -586,10 +748,14 @@ def beyond() -> str:
     if BGL_DRIFT and BGL["bgl_1h"]["baselines"]:
         r = BGL["bgl_1h"]["baselines"]["results"]["chrono"]
         best_model = max(v["f1"] for k, v in r.items() if k != "warn_rule")
-        out.append(f'<a href="#bgl"><span class="mono">06 / BGL</span>On a supercomputer log, a one-line rule (any FATAL or FAILURE line) scores F1 <b class="num">{r["warn_rule"]["f1"]:.3f}</b> on later hourly windows; the best model reaches {best_model:.3f}.</a>')
+        out.append(
+            f'<a href="#bgl"><span class="mono">06 / BGL</span>On a supercomputer log, a one-line rule (any FATAL or FAILURE line) scores F1 <b class="num">{r["warn_rule"]["f1"]:.3f}</b> on later hourly windows; the best model reaches {best_model:.3f}.</a>'
+        )
     full = next((x for x in (SCALE["thunderbird_scale"] or {}).get("runs", []) if x["fraction"] == 1.0), None)
     if full:
-        out.append(f'<a href="#scale"><span class="mono">07 / Scale</span>The whole pipeline runs on all <b class="num">{full["lines"] / 1e6:,.0f}M</b> Thunderbird lines ({human_bytes(full["input_bytes"])}) in {full["timings"]["total_s"] / 3600:.1f} hours on one laptop, and parsing is {pct((full["timings"]["fit_s"] + full["timings"]["silver_s"]) / full["timings"]["total_s"], 0)} of it.</a>')
+        out.append(
+            f'<a href="#scale"><span class="mono">07 / Scale</span>The whole pipeline runs on all <b class="num">{full["lines"] / 1e6:,.0f}M</b> Thunderbird lines ({human_bytes(full["input_bytes"])}) in {full["timings"]["total_s"] / 3600:.1f} hours on one laptop, and parsing is {pct((full["timings"]["fit_s"] + full["timings"]["silver_s"]) / full["timings"]["total_s"], 0)} of it.</a>'
+        )
     live = load_any("hdfs_stream")
     if live and all(live["checks"].values()):
         rows = {(r["model"], r["timeout_s"]): r for r in live["results"]}
@@ -597,7 +763,9 @@ def beyond() -> str:
         two_h = rows.get(("pca", 7200))
         anomalies = rows[("pca", -1)]["tp"] + rows[("pca", -1)]["fn"]
         if two_h:
-            out.append(f'<a href="#live"><span class="mono">08 / Live</span>Replayed live, PCA with its {dur(main)} idle timeout catches <b class="num">{n(rows[("pca", main)]["caught_before_log_end"])}</b> anomalies before the test period ends; a 2-hour timeout catches {pct(two_h["caught_before_log_end"] / anomalies, 0)} of anomalies in time at F1 {two_h["f1"]:.3f}.</a>')
+            out.append(
+                f'<a href="#live"><span class="mono">08 / Live</span>Replayed live, PCA with its {dur(main)} idle timeout catches <b class="num">{n(rows[("pca", main)]["caught_before_log_end"])}</b> anomalies before the test period ends; a 2-hour timeout catches {pct(two_h["caught_before_log_end"] / anomalies, 0)} of anomalies in time at F1 {two_h["f1"]:.3f}.</a>'
+            )
     return f'<div class="beyond">{"".join(out)}</div>' if out else ""
 
 
@@ -606,13 +774,17 @@ def bgl_section() -> str:
         return ""
     d20 = BGL_DRIFT["bgl_20ev"]
     lgb = BGL["bgl_20ev"]["baselines"]["results"]
-    allfit_r = BGL["bgl_20ev_allfit"]["baselines"]["results"]["random"]["lightgbm"]["f1"] if BGL["bgl_20ev_allfit"]["baselines"] else None
+    allfit_r = (
+        BGL["bgl_20ev_allfit"]["baselines"]["results"]["random"]["lightgbm"]["f1"]
+        if BGL["bgl_20ev_allfit"]["baselines"]
+        else None
+    )
     warn = lgb["chrono"]["warn_rule"]["f1"]
     top_train = d20["categories"][0]
     return f"""
 <section id="bgl" class="sec">
   <div class="sec-head"><span class="idx mono">06</span><h2>Does it hold on another system?</h2>
-  <p>Not on BGL, 4.7M lines from a Blue Gene/L supercomputer over 215 days, and the reason is time rather than any model. The failures change: {pct(d20['test_alert_share_unseen_categories'], 0)} of test-period alert lines belong to categories that never occur in training. Under a time-ordered split, a one-line rule (flag any FATAL or FAILURE line) beats every model.</p></div>
+  <p>Not on BGL, 4.7M lines from a Blue Gene/L supercomputer over 215 days, and the reason is time rather than any model. The failures change: {pct(d20["test_alert_share_unseen_categories"], 0)} of test-period alert lines belong to categories that never occur in training. Under a time-ordered split, a one-line rule (flag any FATAL or FAILURE line) beats every model.</p></div>
   <div class="sec-body">
     <h3>Every model, both ways of cutting the log into windows</h3>
     {bgl_grid()}
@@ -622,13 +794,12 @@ def bgl_section() -> str:
     <p class="note">The same supervised model on the same 20-line windows. Shuffling the windows lets it train on the failures it will be tested on; fitting the parser on the whole log also hands it the test period's vocabulary.{f" Together they turn {lgb['chrono']['lightgbm']['f1']:.3f} into {allfit_r:.3f}, the kind of number published BGL results report." if allfit_r else ""}</p>
     <h3>The failures change</h3>
     {bgl_categories()}
-    <p class="note">Share of each period's alert lines, on the 20-line scheme's split. {esc(top_train['alert'])} alone is {pct(top_train['train'] / max(1, d20['alert_lines']['train']), 0)} of the training period's alerts and almost disappears afterwards.</p>
+    <p class="note">Share of each period's alert lines, on the 20-line scheme's split. {esc(top_train["alert"])} alone is {pct(top_train["train"] / max(1, d20["alert_lines"]["train"]), 0)} of the training period's alerts and almost disappears afterwards.</p>
     <h3>So does the vocabulary</h3>
     {bgl_unk()}
-    <p class="note">Share of lines that match no template learned on the training period. On its own training period the 20-line parser's grouping accuracy against Loghub-2.0's ground truth is {pct(BGL['bgl_20ev']['parse_eval']['by_period']['train']['grouping_accuracy'], 0)}; on the test period it is {pct(BGL['bgl_20ev']['parse_eval']['by_period']['test']['grouping_accuracy'], 0)}, because whole new kinds of message appear later in the log and an unknown line can never be grouped correctly.</p>
+    <p class="note">Share of lines that match no template learned on the training period. On its own training period the 20-line parser's grouping accuracy against Loghub-2.0's ground truth is {pct(BGL["bgl_20ev"]["parse_eval"]["by_period"]["train"]["grouping_accuracy"], 0)}; on the test period it is {pct(BGL["bgl_20ev"]["parse_eval"]["by_period"]["test"]["grouping_accuracy"], 0)}, because whole new kinds of message appear later in the log and an unknown line can never be grouped correctly.</p>
   </div>
 </section>"""
-
 
 
 # -------------------------------------------------------------- stream -------
@@ -646,7 +817,11 @@ def stream_table() -> str:
     main = max(STREAM_R["meta"]["timeouts_s"])
     anomalies = rows[("pca", -1)]["tp"] + rows[("pca", -1)]["fn"]
     order = [("deeplog", 0)] + [(m, t) for m in ("deeplog_end", "pca") for t in STREAM_R["meta"]["timeouts_s"]]
-    names = {"deeplog": ("deeplog_topg", "DeepLog, top-g"), "deeplog_end": (BEST, "LSTM + END, tuned"), "pca": ("pca", "PCA")}
+    names = {
+        "deeplog": ("deeplog_topg", "DeepLog, top-g"),
+        "deeplog_end": (BEST, "LSTM + END, tuned"),
+        "pca": ("pca", "PCA"),
+    }
     body = []
     for m, t in order:
         r = rows[(m, t)]
@@ -654,19 +829,29 @@ def stream_table() -> str:
         fam = META[key][1]
         early = r["caught_before_log_end"] / anomalies
         med = r["latency_s"]["p50"] if r["latency_s"] else None
-        tp = tip(f"{label}, {t_label(t)}", [("F1", f"{r['f1']:.3f}"), ("Precision", f"{r['precision']:.3f}"), ("Recall", f"{r['recall']:.3f}"),
-                                             ("Anomalies caught before the log ended", f"{n(r['caught_before_log_end'])} of {n(anomalies)}"),
-                                             ("False alarms per hour", n(r["false_alarms_per_hour"], 1)),
-                                             ("Median time to alert", dur(med) if med is not None else "none")])
+        tp = tip(
+            f"{label}, {t_label(t)}",
+            [
+                ("F1", f"{r['f1']:.3f}"),
+                ("Precision", f"{r['precision']:.3f}"),
+                ("Recall", f"{r['recall']:.3f}"),
+                ("Anomalies caught before the log ended", f"{n(r['caught_before_log_end'])} of {n(anomalies)}"),
+                ("False alarms per hour", n(r["false_alarms_per_hour"], 1)),
+                ("Median time to alert", dur(med) if med is not None else "none"),
+            ],
+        )
         body.append(
             f'<tr tabindex="0" data-tip="{tp}"{" class=is-main" if t in (0, main) else ""}><td><span class="key fam-{fam}"></span>{esc(label)}</td><td class="num">{t_label(t)}</td>'
             f'<td class="num">{r["f1"]:.3f}</td>'
             f'<td class="bar-cell"><span class="mini"><span class="fam-{fam}" style="width:{100 * early:.1f}%"></span></span><span class="num">{pct(early, 0)}</span></td>'
             f'<td class="num">{dur(med) if med is not None else "none"}</td><td class="num">{n(r["false_alarms_per_hour"], 1)}</td></tr>'
         )
-    return ('<div class="tbl"><table class="stream"><thead><tr><th>Detector</th><th class="num">Idle timeout</th><th class="num">F1</th>'
-            '<th>Caught before the log ended</th><th class="num">Median time to alert</th><th class="num">Live false alarms per hour</th></tr></thead><tbody>'
-            + "".join(body) + "</tbody></table></div>")
+    return (
+        '<div class="tbl"><table class="stream"><thead><tr><th>Detector</th><th class="num">Idle timeout</th><th class="num">F1</th>'
+        '<th>Caught before the log ended</th><th class="num">Median time to alert</th><th class="num">Live false alarms per hour</th></tr></thead><tbody>'
+        + "".join(body)
+        + "</tbody></table></div>"
+    )
 
 
 def stream_section() -> str:
@@ -681,12 +866,12 @@ def stream_section() -> str:
     return f"""
 <section id="live" class="sec">
   <div class="sec-head"><span class="idx mono">08</span><h2>What happens when it runs live?</h2>
-  <p>The {n(pr['lines_replayed'])} raw lines of the {pr['log_hours']:.1f}-hour test period, replayed through Spark Structured Streaming with the same parser and templates, take {pr['wall_s'] / 60:.0f} minutes on the laptop, {pr['speedup_vs_real_time']:.1f} times faster than the log was written. At the end of the log every DeepLog and PCA verdict matches the offline run, and the END LSTM differs only on {STREAM_R['agreement_with_offline']['deeplog_end']['disagree']} sessions that sit exactly on its threshold. What changes is when the verdicts arrive: with the {dur(main)} idle timeout, PCA catches {n(pca_main['caught_before_log_end'])} of the {n(anomalies)} anomalies before the log ends; with a {dur(best_short['timeout_s'])} timeout it catches {n(best_short['caught_before_log_end'])} at F1 {best_short['f1']:.3f}.</p></div>
+  <p>The {n(pr["lines_replayed"])} raw lines of the {pr["log_hours"]:.1f}-hour test period, replayed through Spark Structured Streaming with the same parser and templates, take {pr["wall_s"] / 60:.0f} minutes on the laptop, {pr["speedup_vs_real_time"]:.1f} times faster than the log was written. At the end of the log every DeepLog and PCA verdict matches the offline run, and the END LSTM differs only on {STREAM_R["agreement_with_offline"]["deeplog_end"]["disagree"]} sessions that sit exactly on its threshold. What changes is when the verdicts arrive: with the {dur(main)} idle timeout, PCA catches {n(pca_main["caught_before_log_end"])} of the {n(anomalies)} anomalies before the log ends; with a {dur(best_short["timeout_s"])} timeout it catches {n(best_short["caught_before_log_end"])} at F1 {best_short["f1"]:.3f}.</p></div>
   <div class="sec-body">
     <h3>Every detector at every idle timeout, in log time</h3>
     {stream_table()}
-    <p class="note">A block closes after its idle timeout of silence, and the count model and the END event judge it then; DeepLog judges each event as it arrives, so it needs no timeout. "Before the log ended" counts alerts dated before the last line of the test period. F1 is over all {n(rows[('pca', -1)]['sessions'])} test sessions; at short timeouts it covers each block as it stood when it first went quiet. DeepLog fires a median {dur(dl['latency_s']['p50'])} after an anomalous block's first event.</p>
-    <p class="note">Each micro-batch carries {pr['log_seconds_per_batch'] // 60} minutes of log and took a median {pr['batch_ms']['p50'] / 1000:.0f} s (90th percentile {pr['batch_ms']['p90'] / 1000:.0f} s) across {pr['batches']} batches, so the same job would keep up with the live log with room to spare. Per-block state (recent events, counts, verdicts so far) lives in Spark's state store, and an event-time watermark decides when a quiet block has timed out.</p>
+    <p class="note">A block closes after its idle timeout of silence, and the count model and the END event judge it then; DeepLog judges each event as it arrives, so it needs no timeout. "Before the log ended" counts alerts dated before the last line of the test period. F1 is over all {n(rows[("pca", -1)]["sessions"])} test sessions; at short timeouts it covers each block as it stood when it first went quiet. DeepLog fires a median {dur(dl["latency_s"]["p50"])} after an anomalous block's first event.</p>
+    <p class="note">Each micro-batch carries {pr["log_seconds_per_batch"] // 60} minutes of log and took a median {pr["batch_ms"]["p50"] / 1000:.0f} s (90th percentile {pr["batch_ms"]["p90"] / 1000:.0f} s) across {pr["batches"]} batches, so the same job would keep up with the live log with room to spare. Per-block state (recent events, counts, verdicts so far) lives in Spark's state store, and an event-time watermark decides when a quiet block has timed out.</p>
   </div>
 </section>"""
 
@@ -694,7 +879,12 @@ def stream_section() -> str:
 # --------------------------------------------------------------- scale -------
 
 SCALE = {k: load_any(k) for k in ("hdfs_scale", "hdfs_scale_bind", "hdfs_pandas", "thunderbird_scale")}
-STAGES = [("bronze_s", "Read and split"), ("fit_s", "Learn templates"), ("silver_s", "Tag templates"), ("gold_s", "Build sessions")]
+STAGES = [
+    ("bronze_s", "Read and split"),
+    ("fit_s", "Learn templates"),
+    ("silver_s", "Tag templates"),
+    ("gold_s", "Build sessions"),
+]
 
 
 def human_bytes(b: float) -> str:
@@ -721,7 +911,14 @@ def spark_vs_pandas() -> str:
         a, b = sp[f], pd_[f]
         for eng, r, cls in (("Spark", a, "fam-count"), ("pandas", b, "fam-naive")):
             t = r["timings"]["total_s"]
-            tp = tip(f"{eng}, {lines_label(r['lines'])}", [("Seconds, end to end", f"{t:,.1f}"), ("Lines per second", n(r["lines_per_s"])), *([("Peak memory", f"{r['peak_memory_mb']:,} MB")] if r.get("peak_memory_mb") else [])])
+            tp = tip(
+                f"{eng}, {lines_label(r['lines'])}",
+                [
+                    ("Seconds, end to end", f"{t:,.1f}"),
+                    ("Lines per second", n(r["lines_per_s"])),
+                    *([("Peak memory", f"{r['peak_memory_mb']:,} MB")] if r.get("peak_memory_mb") else []),
+                ],
+            )
             out.append(
                 f'<div class="lb-row" tabindex="0" data-tip="{tp}"><div class="lb-name">{"<b>" + lines_label(r["lines"]) + "</b> " if eng == "Spark" else ""}<span class="muted">{eng}</span></div>'
                 f'<div class="st-track"><span class="st-true {cls}" style="width:{max(0.4, 100 * t / hi):.1f}%"></span></div>'
@@ -753,7 +950,9 @@ def stage_bars() -> str:
             v = r["timings"].get(k, 0)
             if v / r["timings"]["total_s"] < 0.005:
                 continue
-            segs.append(f'<span class="stg s{i}" style="flex:{v} 1 0" data-tip="{tip(f"{name}, {lines_label(r["lines"])}: {label}", [("Seconds", f"{v:,.1f}"), ("Share of the run", pct(v / r["timings"]["total_s"], 0))])}" tabindex="0"></span>')
+            segs.append(
+                f'<span class="stg s{i}" style="flex:{v} 1 0" data-tip="{tip(f"{name}, {lines_label(r['lines'])}: {label}", [("Seconds", f"{v:,.1f}"), ("Share of the run", pct(v / r["timings"]["total_s"], 0))])}" tabindex="0"></span>'
+            )
         out.append(
             f'<div class="lb-row"><div class="lb-name"><b>{name}</b>&nbsp;<span class="muted">{lines_label(r["lines"])}</span></div>'
             f'<div class="stg-track">{"".join(segs)}</div><div class="lb-val num">{duration(r["timings"]["total_s"])}</div></div>'
@@ -767,15 +966,23 @@ def storage_bars() -> str:
     b = next((r for r in (SCALE["hdfs_scale_bind"] or {}).get("runs", []) if r["fraction"] == 1.0), None)
     if not (v and b):
         return ""
-    rows = [("Read and split, Docker volume", v["timings"]["bronze_s"]), ("Read and split, Windows bind mount", b["timings"]["bronze_s"]),
-            ("Whole chain, Docker volume", v["timings"]["total_s"]), ("Whole chain, Windows bind mount", b["timings"]["total_s"])]
+    rows = [
+        ("Read and split, Docker volume", v["timings"]["bronze_s"]),
+        ("Read and split, Windows bind mount", b["timings"]["bronze_s"]),
+        ("Whole chain, Docker volume", v["timings"]["total_s"]),
+        ("Whole chain, Windows bind mount", b["timings"]["total_s"]),
+    ]
     hi = max(x for _, x in rows) * 1.05
-    return '<div class="lb">' + "".join(
-        f'<div class="lb-row" tabindex="0" data-tip="{tip(lab, [("Seconds", f"{x:,.1f}")])}"><div class="lb-name">{esc(lab)}</div>'
-        f'<div class="st-track"><span class="st-true fam-{"count" if "volume" in lab else "naive"}" style="width:{100 * x / hi:.1f}%"></span></div>'
-        f'<div class="lb-val num">{x:,.0f} s</div></div>'
-        for lab, x in rows
-    ) + "</div>"
+    return (
+        '<div class="lb">'
+        + "".join(
+            f'<div class="lb-row" tabindex="0" data-tip="{tip(lab, [("Seconds", f"{x:,.1f}")])}"><div class="lb-name">{esc(lab)}</div>'
+            f'<div class="st-track"><span class="st-true fam-{"count" if "volume" in lab else "naive"}" style="width:{100 * x / hi:.1f}%"></span></div>'
+            f'<div class="lb-val num">{x:,.0f} s</div></div>'
+            for lab, x in rows
+        )
+        + "</div>"
+    )
 
 
 def size_table() -> str:
@@ -785,13 +992,19 @@ def size_table() -> str:
         if not r:
             continue
         b = r["bytes"]
-        rows.append(f'<tr><td>{name}</td><td class="num">{human_bytes(r["input_bytes"])}</td><td class="num">{human_bytes(b["bronze"])}</td>'
-                    f'<td class="num">{human_bytes(b["silver"])}</td><td class="num">{human_bytes(b["gold"])}</td>'
-                    f'<td class="num">{r["input_bytes"] / b["bronze"]:.1f}x</td></tr>')
+        rows.append(
+            f'<tr><td>{name}</td><td class="num">{human_bytes(r["input_bytes"])}</td><td class="num">{human_bytes(b["bronze"])}</td>'
+            f'<td class="num">{human_bytes(b["silver"])}</td><td class="num">{human_bytes(b["gold"])}</td>'
+            f'<td class="num">{r["input_bytes"] / b["bronze"]:.1f}x</td></tr>'
+        )
     if not rows:
         return ""
-    return ('<div class="tbl"><table><thead><tr><th>Log</th><th class="num">Raw text</th><th class="num">Bronze Parquet</th>'
-            '<th class="num">Silver</th><th class="num">Gold</th><th class="num">Raw / bronze</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table></div>")
+    return (
+        '<div class="tbl"><table><thead><tr><th>Log</th><th class="num">Raw text</th><th class="num">Bronze Parquet</th>'
+        '<th class="num">Silver</th><th class="num">Gold</th><th class="num">Raw / bronze</th></tr></thead><tbody>'
+        + "".join(rows)
+        + "</tbody></table></div>"
+    )
 
 
 def scale_section() -> str:
@@ -801,8 +1014,11 @@ def scale_section() -> str:
     if not sp or not pdx:
         return ""
     full = tb.get(1.0)
-    lede = (f"All {full['lines']:,} Thunderbird lines ({human_bytes(full['input_bytes'])}) go from raw text to hourly windows in {full['timings']['total_s'] / 3600:,.1f} hours on one laptop. Ten times the lines of the 10% run cost {full['timings']['total_s'] / tb[0.1]['timings']['total_s']:.0f} times the time, because the template vocabulary keeps growing with the log ({tb[0.1]['templates']:,} templates at 10%, {full['templates']:,} at full size) and every unknown message is checked against it."
-            if full else "The Thunderbird run is in progress.")
+    lede = (
+        f"All {full['lines']:,} Thunderbird lines ({human_bytes(full['input_bytes'])}) go from raw text to hourly windows in {full['timings']['total_s'] / 3600:,.1f} hours on one laptop. Ten times the lines of the 10% run cost {full['timings']['total_s'] / tb[0.1]['timings']['total_s']:.0f} times the time, because the template vocabulary keeps growing with the log ({tb[0.1]['templates']:,} templates at 10%, {full['templates']:,} at full size) and every unknown message is checked against it."
+        if full
+        else "The Thunderbird run is in progress."
+    )
     return f"""
 <section id="scale" class="sec">
   <div class="sec-head"><span class="idx mono">07</span><h2>What does it take to run at scale?</h2>
@@ -810,7 +1026,7 @@ def scale_section() -> str:
   <div class="sec-body">
     <h3>Spark against pandas on HDFS, raw text to a finished session table</h3>
     {spark_vs_pandas()}
-    <p class="note">Same work in both: split each line, mask it, tag it with a learned template, group lines into block sessions with count vectors. pandas runs in one process on 1M-line chunks; Spark runs in local mode on 16 cores. At {lines_label(sp[0.01]['lines'])} pandas is {sp[0.01]['timings']['total_s'] / pdx[0.01]['timings']['total_s']:.0f}x faster, because Spark spends most of the run starting up; at the full {lines_label(sp[1.0]['lines'])} Spark is {pdx[1.0]['timings']['total_s'] / sp[1.0]['timings']['total_s']:.1f}x faster, and pandas has grown to {pdx[1.0]['peak_memory_mb'] / 1024:.1f} GB of memory.</p>
+    <p class="note">Same work in both: split each line, mask it, tag it with a learned template, group lines into block sessions with count vectors. pandas runs in one process on 1M-line chunks; Spark runs in local mode on 16 cores. At {lines_label(sp[0.01]["lines"])} pandas is {sp[0.01]["timings"]["total_s"] / pdx[0.01]["timings"]["total_s"]:.0f}x faster, because Spark spends most of the run starting up; at the full {lines_label(sp[1.0]["lines"])} Spark is {pdx[1.0]["timings"]["total_s"] / sp[1.0]["timings"]["total_s"]:.1f}x faster, and pandas has grown to {pdx[1.0]["peak_memory_mb"] / 1024:.1f} GB of memory.</p>
     <h3>Where the time goes</h3>
     {stage_bars()}
     <p class="note">Each stage writes Parquet, so every stage is really computed. Each bar is that run's own time, split by stage. Thunderbird learns its templates inside the run, on the first 60% of each input; HDFS reuses the templates learned earlier.</p>
@@ -855,11 +1071,11 @@ def page() -> str:
 <section class="hero">
   <p class="kicker mono">Log anomaly detection · HDFS_v1 · 11,175,629 lines · chronological evaluation</p>
   <h1>A 2009 PCA baseline still beats a <em>DeepLog-style LSTM</em> once the test set comes from the future.</h1>
-  <p class="lede">Sessions are split by time: train on the first 60%, choose every threshold on the next 10%, test on the last 30%. Under that rule, principal component analysis on event counts flags anomalous HDFS blocks with an F1 of <b class="num">{pca['f1']:.3f}</b>. The best LSTM reaches <b class="num">{best['f1']:.3f}</b>: it actually catches more anomalies ({pct(best['recall'])} against {pct(pca['recall'])}), but raises {best['fp']:,} false alarms to PCA's {pca['fp']}.</p>
+  <p class="lede">Sessions are split by time: train on the first 60%, choose every threshold on the next 10%, test on the last 30%. Under that rule, principal component analysis on event counts flags anomalous HDFS blocks with an F1 of <b class="num">{pca["f1"]:.3f}</b>. The best LSTM reaches <b class="num">{best["f1"]:.3f}</b>: it actually catches more anomalies ({pct(best["recall"])} against {pct(pca["recall"])}), but raises {best["fp"]:,} false alarms to PCA's {pca["fp"]}.</p>
   <div class="tiles">
-    <div class="tile"><span class="lab"><span class="key fam-count"></span>PCA on event counts</span><b class="num">{pca['f1']:.3f}</b><span class="sub">F1, 95% interval {pca_ci[0]:.3f} to {pca_ci[1]:.3f}</span></div>
-    <div class="tile"><span class="lab"><span class="key fam-sequence"></span>Best LSTM</span><b class="num">{best['f1']:.3f}</b><span class="sub">F1, 95% interval {best_ci[0]:.3f} to {best_ci[1]:.3f}</span></div>
-    <div class="tile"><span class="lab">PCA minus LSTM</span><b class="num">{diff['mean'] * 100:+.1f}</b><span class="sub">F1 points, paired interval {diff['ci'][0] * 100:+.1f} to {diff['ci'][1] * 100:+.1f}</span></div>
+    <div class="tile"><span class="lab"><span class="key fam-count"></span>PCA on event counts</span><b class="num">{pca["f1"]:.3f}</b><span class="sub">F1, 95% interval {pca_ci[0]:.3f} to {pca_ci[1]:.3f}</span></div>
+    <div class="tile"><span class="lab"><span class="key fam-sequence"></span>Best LSTM</span><b class="num">{best["f1"]:.3f}</b><span class="sub">F1, 95% interval {best_ci[0]:.3f} to {best_ci[1]:.3f}</span></div>
+    <div class="tile"><span class="lab">PCA minus LSTM</span><b class="num">{diff["mean"] * 100:+.1f}</b><span class="sub">F1 points, paired interval {diff["ci"][0] * 100:+.1f} to {diff["ci"][1] * 100:+.1f}</span></div>
     <div class="tile"><span class="lab">Random-split inflation</span><b class="num">{gap_best:+.1f}</b><span class="sub">F1 points for the LSTM, {gap_pca:+.1f} for PCA</span></div>
   </div>
   {hero_tape()}
@@ -875,7 +1091,7 @@ def page() -> str:
 
 <section id="split" class="sec">
   <div class="sec-head"><span class="idx mono">02</span><h2>Does a random split flatter the models?</h2>
-  <p>Only the sequence models. The count models barely notice, because HDFS repeats itself: <b class="num">{pct(dup['chrono']['test_seq_seen_in_train'])}</b> of chronological test sessions replay an event sequence already seen in training ({pct(dup['random']['test_seq_seen_in_train'])} under a random split).</p></div>
+  <p>Only the sequence models. The count models barely notice, because HDFS repeats itself: <b class="num">{pct(dup["chrono"]["test_seq_seen_in_train"])}</b> of chronological test sessions replay an event sequence already seen in training ({pct(dup["random"]["test_seq_seen_in_train"])} under a random split).</p></div>
   <div class="sec-body">
     <h3>Extra F1 from a random split, at the same anomaly rate</h3>
     {gap_bars()}
@@ -883,14 +1099,14 @@ def page() -> str:
     <h3>The honest test: sequences never seen in training</h3>
     {unseen_dumbbell()}
     <h3>A time-ordered test set is also the end of the log</h3>
-    <p class="prose">The test period is the last 5 hours of a 38.7-hour log, and HDFS blocks are often deleted hours after they are written. So {pct(1 - EV_TPL['T05']['test_sessions'] / PIPE['per_split']['test']['sessions'], 0)} of test sessions end before their delete events, and the read traffic of the early hours has stopped. Every model is judged on these cut-off sessions; a normal session that was merely cut off looks just like one that stopped early.</p>
+    <p class="prose">The test period is the last 5 hours of a 38.7-hour log, and HDFS blocks are often deleted hours after they are written. So {pct(1 - EV_TPL["T05"]["test_sessions"] / PIPE["per_split"]["test"]["sessions"], 0)} of test sessions end before their delete events, and the read traffic of the early hours has stopped. Every model is judged on these cut-off sessions; a normal session that was merely cut off looks just like one that stopped early.</p>
     {censoring()}
   </div>
 </section>
 
 <section id="misses" class="sec">
   <div class="sec-head"><span class="idx mono">03</span><h2>What does each model miss?</h2>
-  <p>Each square is one of the {n(ov['anomalies'])} anomalous test sessions. PCA judges how often events happen; DeepLog judges what comes next, and the two miss almost completely different anomalies. Adding an END event lets the LSTM see sessions that stop early, and then it catches nearly everything PCA does.</p></div>
+  <p>Each square is one of the {n(ov["anomalies"])} anomalous test sessions. PCA judges how often events happen; DeepLog judges what comes next, and the two miss almost completely different anomalies. Adding an END event lets the LSTM see sessions that stop early, and then it catches nearly everything PCA does.</p></div>
   <div class="sec-body">
     <div class="two waffles">
       <div><h3>Published DeepLog and PCA</h3>{waffle("pca_vs_deeplog", "DeepLog")}</div>
@@ -906,24 +1122,24 @@ def page() -> str:
 
 <section id="operate" class="sec">
   <div class="sec-head"><span class="idx mono">04</span><h2>What would it be like to run?</h2>
-  <p>Over the {ops['test_hours']:.1f} test hours, PCA raises about {ops['per_model']['pca']['alerts_per_hour']:,.0f} alerts an hour and almost all are real. Speed is a different story: a count model has to wait for a session to finish, and HDFS sessions can stay open for hours.</p></div>
+  <p>Over the {ops["test_hours"]:.1f} test hours, PCA raises about {ops["per_model"]["pca"]["alerts_per_hour"]:,.0f} alerts an hour and almost all are real. Speed is a different story: a count model has to wait for a session to finish, and HDFS sessions can stay open for hours.</p></div>
   <div class="sec-body">
     <h3>Alerts per hour</h3>{alerts_bars()}
     <h3>Alerts and labelled anomalies, hour by hour</h3>{timeline()}{timeline(360, 260, 112, "mob", 2)}<p class="note">By the hour each session started. The log ends 16 minutes into its last hour, so that hour is left out.</p>
     <h3>Time from a session's first event to its alert</h3>{latency_chart()}
-    <p class="note">A live system never knows a session has ended; it can only assume so after a stretch of silence. Normal HDFS blocks routinely go quiet for hours before they are deleted, so that stretch has to be {dur(tout['timeout_s'])} (the 99th percentile of the longest pause inside normal training sessions). Count models, and the LSTM whenever it fires on the END event, can only alert after that wait. Published DeepLog fires on the event itself: median {dur(lat_lstm)} against {dur(lat_pca)} for PCA.</p>
+    <p class="note">A live system never knows a session has ended; it can only assume so after a stretch of silence. Normal HDFS blocks routinely go quiet for hours before they are deleted, so that stretch has to be {dur(tout["timeout_s"])} (the 99th percentile of the longest pause inside normal training sessions). Count models, and the LSTM whenever it fires on the END event, can only alert after that wait. Published DeepLog fires on the event itself: median {dur(lat_lstm)} against {dur(lat_pca)} for PCA.</p>
   </div>
 </section>
 
 <section id="data" class="sec">
   <div class="sec-head"><span class="idx mono">05</span><h2>How much training data, and how clean?</h2>
-  <p>Less than you would think, but PCA gets fragile. With 1% of the training period ({n(abl1['pca']['train_sessions'])} sessions, about what DeepLog was trained on), PCA's F1 ranges from {abl1['pca']['f1_min']:.3f} to {abl1['pca']['f1_max']:.3f} depending on which sessions it happens to see; LightGBM barely moves, and the LSTM scores {abl1['deeplog_end_logprob']['f1']:.3f}.</p></div>
+  <p>Less than you would think, but PCA gets fragile. With 1% of the training period ({n(abl1["pca"]["train_sessions"])} sessions, about what DeepLog was trained on), PCA's F1 ranges from {abl1["pca"]["f1_min"]:.3f} to {abl1["pca"]["f1_max"]:.3f} depending on which sessions it happens to see; LightGBM barely moves, and the LSTM scores {abl1["deeplog_end_logprob"]["f1"]:.3f}.</p></div>
   <div class="sec-body">
     <h3>Test F1 against the share of training sessions used</h3>{ablation_chart()}{ablation_chart(360, 280, 128, "mob")}<p class="note">Shaded bands are the range over 5 random draws of the training sessions for the baselines; the LSTM is one draw per size.</p>
     <h3>Pipeline</h3>{pipeline_ribbon()}
     <div class="two">
       <div><h3>Tagging 11.2M lines with templates</h3>{bench_bars()}<p class="note">Same templates, three matchers; all three agree on every line.</p></div>
-      <div><h3>Why the parser threshold matters</h3><p class="prose">At Drain3's default similarity threshold (0.4), "PacketResponder N for block X <span class="mono">terminating</span>" (1.7M normal lines) and "... <span class="mono">Interrupted</span>" (49 failure lines) became one template, hiding a failure signal inside the most common event. Grouping accuracy was {pct(SWEEP['results'][1]['test']['grouping_accuracy'])}; at the validation-chosen 0.9 it is {pct(PIPE['grouping_accuracy_test'], 2)} on test.</p></div>
+      <div><h3>Why the parser threshold matters</h3><p class="prose">At Drain3's default similarity threshold (0.4), "PacketResponder N for block X <span class="mono">terminating</span>" (1.7M normal lines) and "... <span class="mono">Interrupted</span>" (49 failure lines) became one template, hiding a failure signal inside the most common event. Grouping accuracy was {pct(SWEEP["results"][1]["test"]["grouping_accuracy"])}; at the validation-chosen 0.9 it is {pct(PIPE["grouping_accuracy_test"], 2)} on test.</p></div>
     </div>
     <h3>Every learned template</h3>{template_table()}
   </div>
@@ -979,383 +1195,6 @@ def page() -> str:
 <script>{JS}</script>
 </body>
 </html>
-"""
-
-
-CSS = r"""
-:root{
-  color-scheme: light;
-  --page:#f6f5f1; --surface:#fcfcfb; --ink:#0b0b0b; --ink-2:#52514e; --muted:#898781;
-  --grid:#e1e0d9; --axis:#c3c2b7; --ring:rgba(11,11,11,.10);
-  --count:#2a78d6; --sequence:#eb6834; --supervised:#1baf7a; --naive:#a8a69f; --neutral:#52514e;
-  --count-wash:rgba(42,120,214,.18); --sequence-wash:rgba(235,104,52,.20); --supervised-wash:rgba(27,175,122,.20); --naive-wash:rgba(137,135,129,.20);
-  --both:#d6d4cc; --none:#0b0b0b;
-  --heat-0:#fbe6dc; --heat-1:#d95926;
-  --shadow:0 1px 0 rgba(11,11,11,.04), 0 8px 30px rgba(11,11,11,.08);
-}
-@media (prefers-color-scheme: dark){
-  :root:where(:not([data-theme="light"])){
-    color-scheme: dark;
-    --page:#0d0d0d; --surface:#1a1a19; --ink:#f0efec; --ink-2:#c3c2b7; --muted:#898781;
-    --grid:#2c2c2a; --axis:#383835; --ring:rgba(255,255,255,.10);
-    --count:#3987e5; --sequence:#d95926; --supervised:#199e70; --naive:#6f6e69; --neutral:#c3c2b7;
-    --count-wash:rgba(57,135,229,.28); --sequence-wash:rgba(217,89,38,.30); --supervised-wash:rgba(25,158,112,.30); --naive-wash:rgba(137,135,129,.28);
-    --both:#3a3a37; --none:#f0efec;
-    --heat-0:#3a2219; --heat-1:#ff7a45;
-    --shadow:0 1px 0 rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.45);
-  }
-}
-:root[data-theme="dark"]{
-  color-scheme: dark;
-  --page:#0d0d0d; --surface:#1a1a19; --ink:#f0efec; --ink-2:#c3c2b7; --muted:#898781;
-  --grid:#2c2c2a; --axis:#383835; --ring:rgba(255,255,255,.10);
-  --count:#3987e5; --sequence:#d95926; --supervised:#199e70; --naive:#6f6e69; --neutral:#c3c2b7;
-  --count-wash:rgba(57,135,229,.28); --sequence-wash:rgba(217,89,38,.30); --supervised-wash:rgba(25,158,112,.30); --naive-wash:rgba(137,135,129,.28);
-  --both:#3a3a37; --none:#f0efec;
-  --heat-0:#3a2219; --heat-1:#ff7a45;
-  --shadow:0 1px 0 rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.45);
-}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-.sec,.hero{scroll-margin-top:64px}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
-.mono{font-family:"IBM Plex Mono",ui-monospace,Consolas,monospace}
-.num{font-variant-numeric:tabular-nums}
-a{color:inherit;text-decoration-color:var(--axis);text-underline-offset:3px}
-a:hover{text-decoration-color:var(--ink)}
-b{font-weight:600}
-.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:24px;padding:12px max(16px,calc((100vw - 1180px)/2));background:color-mix(in srgb,var(--page) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--grid)}
-.brand{font-weight:500;text-decoration:none;font-size:15px}
-.brand span{color:var(--muted)}
-.top nav{display:flex;gap:18px;font-size:13px;flex:1;overflow-x:auto;scrollbar-width:none}
-.top nav a{text-decoration:none;color:var(--ink-2);white-space:nowrap}
-.top nav a:hover{color:var(--ink)}
-.theme{width:34px;height:34px;border-radius:50%;border:1px solid var(--grid);background:var(--surface);cursor:pointer;display:grid;place-items:center;flex:none}
-.theme span{width:14px;height:14px;border-radius:50%;background:linear-gradient(90deg,var(--ink) 50%,transparent 50%);border:1.5px solid var(--ink)}
-main{max-width:1180px;margin:0 auto;padding:0 16px}
-.hero{padding:64px 0 40px}
-.kicker{font-size:12.5px;color:var(--ink-2);letter-spacing:.02em;margin:0 0 18px}
-h1{font-size:clamp(32px,5.2vw,60px);line-height:1.04;letter-spacing:-.025em;font-weight:600;margin:0;max-width:20ch}
-h1 em{font-style:normal;background:linear-gradient(transparent 62%,var(--sequence-wash) 62%)}
-.lede{font-size:clamp(17px,1.6vw,19.5px);color:var(--ink-2);max-width:62ch;margin:26px 0 34px}
-.lede b{color:var(--ink)}
-.beyond{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin:22px 0 0}
-.beyond a{display:block;padding:16px 18px;border:1px solid var(--grid);border-radius:12px;color:var(--ink-2);text-decoration:none;font-size:14.5px;line-height:1.5}
-.beyond a:hover,.beyond a:focus-visible{border-color:var(--axis);color:var(--ink)}
-.beyond .mono{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-.beyond b{color:var(--ink)}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--grid);border:1px solid var(--grid);border-radius:14px;overflow:hidden}
-.tile{background:var(--surface);padding:18px 20px 20px;display:flex;flex-direction:column;gap:4px}
-.tile .lab{font-size:13px;color:var(--ink-2);display:flex;align-items:center;gap:8px}
-.tile b{font-size:clamp(30px,3.4vw,42px);letter-spacing:-.02em;line-height:1.1;font-weight:600}
-.tile .sub{font-size:12.5px;color:var(--muted)}
-.key{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
-.key.fam-count{background:var(--count)} .key.fam-sequence{background:var(--sequence)} .key.fam-supervised{background:var(--supervised)} .key.fam-naive{background:var(--naive)}
-.tape{display:flex;flex-wrap:wrap;gap:22px 5px;margin:34px 0 8px;padding:28px 16px 16px;background:var(--surface);border:1px solid var(--grid);border-radius:12px}
-.chip{font:500 12px/1 "IBM Plex Mono",monospace;padding:7px 8px;border-radius:6px;background:color-mix(in srgb,var(--heat-1) calc(var(--s) * 100%),var(--heat-0));color:var(--ink);cursor:default;outline:none}
-.chip{color:color-mix(in srgb,#fff calc(var(--s) * 100%),var(--ink))}
-.chip.trig{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--ink);position:relative}
-.chip.trig::after{content:"fires";position:absolute;left:50%;top:-20px;transform:translateX(-50%);font-size:10.5px;color:var(--ink);letter-spacing:.04em}
-.chip:focus-visible{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--count)}
-.tape-cap{font-size:12px;color:var(--muted);margin:6px 0 0}
-.sec{display:grid;grid-template-columns:300px minmax(0,1fr);gap:48px;padding:56px 0;border-top:1px solid var(--grid)}
-.sec-head{position:sticky;top:76px;align-self:start}
-.idx{font-size:12px;color:var(--muted);display:block;margin-bottom:10px}
-h2{font-size:clamp(24px,2.4vw,30px);line-height:1.15;letter-spacing:-.015em;margin:0 0 14px;font-weight:600}
-.sec-head p{color:var(--ink-2);margin:0;font-size:15.5px}
-h3{font-size:14px;font-weight:600;margin:34px 0 14px;color:var(--ink)}
-.sec-body>h3:first-child,.sec-body>.toggle:first-child{margin-top:0}
-.note{font-size:13px;color:var(--muted);margin:14px 0 0;max-width:72ch}
-.prose{font-size:14.5px;color:var(--ink-2);margin:0}
-.toggle{display:inline-flex;gap:4px;padding:4px;background:var(--surface);border:1px solid var(--grid);border-radius:999px;margin-bottom:18px;flex-wrap:wrap}
-.toggle button{font:500 13px "IBM Plex Sans",sans-serif;border:0;background:transparent;color:var(--ink-2);padding:7px 14px;border-radius:999px;cursor:pointer}
-.toggle button[aria-selected="true"]{background:var(--ink);color:var(--page)}
-.toggle.groups{border-radius:14px}
-.toggle.groups button{border-radius:10px}
-.lb{display:flex;flex-direction:column;gap:2px;position:relative}
-.lb-row,.gb-row{display:grid;grid-template-columns:230px 1fr 64px;align-items:center;gap:14px;padding:7px 8px;border-radius:8px;outline:none}
-.lb-row:hover,.lb-row:focus-visible,.gb-row:hover,.gb-row:focus-visible{background:var(--surface)}
-.lb-row.is-best .lb-name{font-weight:600}
-.lb-name{font-size:14px;display:flex;align-items:center;gap:9px;min-width:0}
-.lb-val{font-size:14px;text-align:right;color:var(--ink)}
-.lb-track,.gb-track,.st-track{position:relative;height:22px}
-.lb-track::before,.gb-track::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--grid)}
-.lb-ci{position:absolute;top:50%;height:8px;transform:translateY(-50%);border-radius:4px}
-.lb-ci.fam-count{background:var(--count-wash)} .lb-ci.fam-sequence{background:var(--sequence-wash)} .lb-ci.fam-supervised{background:var(--supervised-wash)} .lb-ci.fam-naive{background:var(--naive-wash)}
-.lb-dot{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 2px var(--page)}
-.lb-row:hover .lb-dot,.lb-row:focus-visible .lb-dot{box-shadow:0 0 0 2px var(--surface)}
-.lb-dot.fam-count{background:var(--count)} .lb-dot.fam-sequence{background:var(--sequence)} .lb-dot.fam-supervised{background:var(--supervised)} .lb-dot.fam-naive{background:var(--naive)}
-.lb-dot.is-cut{border-radius:3px}
-.db-line{position:absolute;top:50%;height:2px;transform:translateY(-50%);background:var(--axis)}
-.db-all{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid var(--ink-2);background:var(--page)}
-.lb-axis{display:grid;grid-template-columns:230px 1fr 64px;gap:14px;padding:4px 8px 0}
-.lb-ticks{position:relative;height:18px;font-size:11.5px;color:var(--muted)}
-.lb-ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
-.gb-zero{position:absolute;top:0;bottom:0;width:1px;background:var(--axis)}
-.gb-bar{position:absolute;top:50%;height:12px;transform:translateY(-50%);border-radius:0 4px 4px 0}
-.gb-bar.neg{border-radius:4px 0 0 4px}
-.gb-bar.fam-count{background:var(--count)} .gb-bar.fam-sequence{background:var(--sequence)} .gb-bar.fam-supervised{background:var(--supervised)}
-.st-track{display:flex;align-items:center;gap:2px}
-.st-track span{height:12px}
-.st-true{border-radius:0}
-.st-true.fam-count{background:var(--count)} .st-true.fam-sequence{background:var(--sequence)} .st-true.fam-supervised{background:var(--supervised)} .st-true.fam-naive{background:var(--naive)} .st-true.fam-neutral{background:var(--neutral);border-radius:0 4px 4px 0}
-.st-false{border-radius:0 4px 4px 0;background-image:repeating-linear-gradient(45deg,currentColor 0 2px,transparent 2px 5px)}
-.st-false.fam-count{color:var(--count);box-shadow:inset 0 0 0 1px var(--count)} .st-false.fam-sequence{color:var(--sequence);box-shadow:inset 0 0 0 1px var(--sequence)} .st-false.fam-supervised{color:var(--supervised);box-shadow:inset 0 0 0 1px var(--supervised)} .st-false.fam-naive{color:var(--naive);box-shadow:inset 0 0 0 1px var(--naive)}
-.lb.small .lb-row{grid-template-columns:180px 1fr 56px}
-.legend{list-style:none;padding:0;margin:14px 0 0;display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px;color:var(--ink-2)}
-.legend li{display:flex;align-items:center;gap:8px}
-.legend b{color:var(--ink)}
-.sw{display:inline-block;width:12px;height:12px;border-radius:3px}
-.sw.w-both{background:var(--both)} .sw.w-pca{background:var(--count)} .sw.w-lstm{background:var(--sequence)} .sw.w-none{background:var(--none)}
-.sw.ring{border-radius:50%;border:2px solid var(--ink-2)} .sw.dot{border-radius:50%;background:var(--ink-2)}
-.sw.bar{width:18px;height:8px;border-radius:4px;background:var(--axis)}
-.sw.solid{background:var(--ink-2)} .sw.hatch{color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--ink-2);background-image:repeating-linear-gradient(45deg,currentColor 0 2px,transparent 2px 5px)}
-.waffle{margin:0}
-.waffle svg{width:100%;height:auto;display:block}
-.waffle rect.w-both{fill:var(--both)} .waffle rect.w-pca{fill:var(--count)} .waffle rect.w-lstm{fill:var(--sequence)} .waffle rect.w-none{fill:var(--none)}
-.hit-strip{display:flex;height:8px;margin-top:10px;border-radius:4px;overflow:hidden;gap:2px}
-.hit-strip .w{flex:var(--n) 1 0;outline:none}
-.hit-strip .w-both{background:var(--both)} .hit-strip .w-pca{background:var(--count)} .hit-strip .w-lstm{background:var(--sequence)} .hit-strip .w-none{background:var(--none)}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
-.sec-body,.sec-head{min-width:0}
-.errs{list-style:none;counter-reset:e;padding:0;margin:0;display:flex;flex-direction:column;gap:10px}
-.errs li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;font-size:13px;padding:10px 12px;background:var(--surface);border:1px solid var(--grid);border-radius:10px}
-.errs .mono{font-size:12px;overflow-wrap:anywhere}
-.errs .lift{font-weight:600;font-size:14px}
-.errs .sub{grid-column:1/-1;color:var(--muted);font-size:12px}
-.chart{width:100%;height:auto;display:block;overflow:visible}
-.chart.mob{display:none}
-.chart .grid{stroke:var(--grid);stroke-width:1}
-.chart .tick{fill:var(--muted);font:12px "IBM Plex Sans",sans-serif}
-.chart .endlab{fill:var(--ink-2);font:12.5px "IBM Plex Sans",sans-serif}
-.chart .ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.chart .ln.fam-count{stroke:var(--count)} .chart .ln.fam-sequence{stroke:var(--sequence)} .chart .ln.fam-supervised{stroke:var(--supervised)} .chart .ln.fam-muted{stroke:var(--naive)}
-.chart .ln.ln-label{stroke:var(--ink);stroke-width:1.5}
-.chart .pt{stroke:var(--surface);stroke-width:2}
-.chart .pt.fam-count{fill:var(--count)} .chart .pt.fam-sequence{fill:var(--sequence)} .chart .pt.fam-supervised{fill:var(--supervised)} .chart .pt.fam-muted{fill:var(--naive)}
-.chart .hov,.chart .hit{fill:transparent;outline:none;cursor:default}
-.chart .hov:hover,.chart .hov:focus-visible{fill:var(--ring)}
-.chart .band{stroke:none;opacity:.16}
-.chart .band.fam-count{fill:var(--count)} .chart .band.fam-supervised{fill:var(--supervised)} .chart .band.fam-muted{fill:var(--naive)}
-.cz{display:flex;flex-direction:column;gap:4px;margin-top:16px}
-.cz-row{display:grid;grid-template-columns:230px 1fr 110px;gap:14px;align-items:center;padding:6px 8px;border-radius:8px;outline:none}
-.cz-row:hover,.cz-row:focus-visible{background:var(--surface)}
-.cz-row .lb-name{font-size:12.5px}
-.cz-bars{display:flex;flex-direction:column;gap:3px}
-.cz-bars span{display:block;height:7px;border-radius:0 4px 4px 0;min-width:2px}
-.cz-a,.sw.cz-a{background:var(--axis)} .cz-b,.sw.cz-b{background:var(--ink)}
-.cz-val{font-size:13px;text-align:right;white-space:nowrap} .cz-val span{color:var(--muted)}
-.waffles h3{margin-top:0}
-.bg{display:grid;grid-template-columns:220px repeat(3,minmax(0,1fr));gap:6px 18px;align-items:center}
-.bg-h{font-size:12.5px;color:var(--ink-2);font-weight:600;padding-bottom:4px}
-.bg-n{font-size:14px;display:flex;align-items:center;gap:9px}
-.bg-c{display:grid;grid-template-columns:1fr 46px;gap:8px;align-items:center;padding:6px 4px;border-radius:8px;outline:none}
-.bg-c:hover,.bg-c:focus-visible{background:var(--surface)}
-.bg-track{position:relative;height:22px}
-.bg-track::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--grid)}
-.bg-v{font-size:13px;text-align:right}
-.tag{display:inline-block;font:500 10.5px "IBM Plex Sans",sans-serif;letter-spacing:.02em;padding:2px 7px;border-radius:999px;background:var(--sequence-wash);color:var(--ink);margin-left:6px;vertical-align:1px}
-.recipe .lb-row{grid-template-columns:360px 1fr 64px}
-.stg-track{display:flex;gap:2px;height:14px;align-items:stretch}
-.stg{display:block;height:100%;outline:none}
-.stg:first-child{border-radius:0}
-.stg:last-child{border-radius:0 4px 4px 0}
-.stg.s0,.sw.stg.s0{background:var(--count)} .stg.s1,.sw.stg.s1{background:color-mix(in srgb,var(--count) 55%,var(--page))} .stg.s2,.sw.stg.s2{background:var(--neutral)} .stg.s3,.sw.stg.s3{background:color-mix(in srgb,var(--neutral) 50%,var(--page))}
-.stg:hover,.stg:focus-visible{filter:brightness(1.15)}
-.legend .sw.stg{display:inline-block;width:12px;height:12px;border-radius:3px;flex:none}
-.lb.sp .lb-row:nth-child(2n){margin-bottom:8px}
-.lat{padding-top:26px}
-.lat-timeout{position:absolute;top:0;bottom:22px;left:calc(252px + (100% - 338px) * var(--x) / 100);border-left:1px solid var(--ink-2);pointer-events:none}
-.lat-timeout span{position:absolute;top:0;left:6px;font-size:11.5px;color:var(--ink-2);white-space:nowrap}
-.lat-timeout.flip span{left:auto;right:6px}
-.ribbon{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--grid);border:1px solid var(--grid);border-radius:12px;overflow:hidden}
-.ribbon li{background:var(--surface);padding:14px 16px;display:flex;flex-direction:column;gap:2px;position:relative}
-.ribbon li:not(:last-child)::after{content:"";position:absolute;right:-6px;top:50%;width:10px;height:10px;background:var(--surface);border-top:1px solid var(--grid);border-right:1px solid var(--grid);transform:translateY(-50%) rotate(45deg);z-index:1}
-.ribbon .stage{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
-.ribbon b{font-size:22px;letter-spacing:-.01em}
-.ribbon .sub{font-size:12px;color:var(--ink-2)}
-.tbl{overflow-x:auto;border:1px solid var(--grid);border-radius:10px;background:var(--surface)}
-.tbl.tall{max-height:520px;overflow-y:auto}
-table.stream tr.is-main td{font-weight:600}
-table.stream td:first-child{white-space:nowrap}
-table.stream td .key{margin-right:8px}
-.bar-cell{min-width:130px;white-space:nowrap}
-table.stream th{white-space:normal;vertical-align:bottom;min-width:84px;max-width:150px}
-.bar-cell .mini{display:inline-block;vertical-align:middle;width:64px;height:8px;border-radius:4px;background:var(--grid);margin-right:10px;overflow:hidden}
-.bar-cell .mini>span{display:block;height:100%;border-radius:4px}
-.bar-cell .mini>.fam-count{background:var(--count)} .bar-cell .mini>.fam-sequence{background:var(--sequence)}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th{position:sticky;top:0;background:var(--surface);text-align:left;font-weight:600;color:var(--ink-2);padding:10px 12px;border-bottom:1px solid var(--grid);white-space:nowrap}
-td{padding:8px 12px;border-bottom:1px solid var(--grid);vertical-align:middle}
-tr:last-child td{border-bottom:0}
-td.num,th.num{text-align:right}
-td.mono{font-family:"IBM Plex Mono",monospace;font-size:12px}
-td.tpl{min-width:320px;overflow-wrap:anywhere}
-td.id{color:var(--ink-2)}
-.mini{display:inline-block;width:70px;height:6px;background:var(--grid);border-radius:3px;margin-right:8px;vertical-align:middle;overflow:hidden}
-.mini span{display:block;height:100%;background:var(--neutral);border-radius:3px}
-.mini.rate span{background:var(--sequence)}
-details{margin-top:16px}
-summary{cursor:pointer;font-size:13px;color:var(--ink-2)}
-details .tbl{margin-top:10px}
-.drill{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;min-height:320px}
-.drill-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:4px;max-height:480px;overflow-y:auto}
-.drill-list button{width:100%;text-align:left;font:13px "IBM Plex Mono",monospace;padding:9px 11px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--ink-2);cursor:pointer;display:flex;justify-content:space-between;gap:8px}
-.drill-list button span{color:var(--muted)}
-.drill-list button[aria-pressed="true"]{background:var(--surface);border-color:var(--grid);color:var(--ink)}
-.drill-view{background:var(--surface);border:1px solid var(--grid);border-radius:12px;padding:18px}
-.drill-view .meta{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink-2);margin-bottom:14px}
-.drill-view .meta b{color:var(--ink)}
-.badges{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
-.badge{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--grid);color:var(--ink-2)}
-.badge.on{color:var(--ink);border-color:var(--ink-2)}
-.drill-view .tape{margin:0;padding:22px 0 0;border:0;background:none}
-.scale{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-top:14px}
-.scale i{display:block;width:120px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--heat-0),var(--heat-1))}
-.tt{position:fixed;z-index:50;pointer-events:none;max-width:320px;background:var(--surface);color:var(--ink);border:1px solid var(--grid);border-radius:10px;padding:10px 12px;box-shadow:var(--shadow);font-size:12.5px}
-.tt .t{font-weight:600;margin-bottom:6px;color:var(--ink-2);font-size:12px}
-.tt .r{display:flex;justify-content:space-between;gap:16px}
-.tt .r b{font-variant-numeric:tabular-nums;color:var(--ink);font-weight:600;text-align:right;overflow-wrap:anywhere}
-.tt .r span{color:var(--ink-2)}
-.foot{border-top:1px solid var(--grid);margin-top:40px;background:var(--surface)}
-.foot-grid{max-width:1180px;margin:0 auto;padding:40px 16px 24px;display:grid;grid-template-columns:1fr 1.2fr 1.6fr;gap:40px;font-size:13.5px;color:var(--ink-2)}
-.foot h4{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 12px;font-weight:500}
-.foot ul{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:9px}
-.foot p{margin:0 0 10px}
-.foot .bar{max-width:1180px;margin:0 auto;padding:16px;display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px;border-top:1px solid var(--grid);color:var(--ink-2)}
-.foot .bar b{color:var(--ink)}
-.muted{color:var(--muted)}
-@media (max-width:960px){
-  .sec{grid-template-columns:minmax(0,1fr);gap:22px;padding:44px 0}
-  .sec-head{position:static}
-  .tiles{grid-template-columns:repeat(2,1fr)}
-  .ribbon{grid-template-columns:1fr}
-  .ribbon li:not(:last-child)::after{display:none}
-  .foot-grid{grid-template-columns:1fr;gap:26px}
-}
-@media (max-width:640px){
-  .beyond{grid-template-columns:minmax(0,1fr)}
-  .hero{padding:40px 0 28px}
-  .top nav{display:none}
-  .top{justify-content:space-between}
-  .lb-row,.gb-row{grid-template-columns:1fr 56px;grid-template-areas:"n v" "t t";row-gap:4px}
-  .lb-row .lb-name,.gb-row .lb-name{grid-area:n} .lb-row .lb-val,.gb-row .lb-val{grid-area:v} .lb-track,.gb-track,.st-track{grid-area:t}
-  .lb-axis{grid-template-columns:1fr} .lb-axis>div:first-child,.lb-axis>div:last-child{display:none}
-  .lb.small .lb-row{grid-template-columns:1fr 56px}
-  .lat-timeout{left:calc(8px + (100% - 16px) * var(--x) / 100)}
-  .two{grid-template-columns:minmax(0,1fr)}
-  .bg{grid-template-columns:minmax(0,1fr)} .bg>.bg-h,.bg>.bg-n:first-child{display:none} .bg-n{margin-top:10px}
-  .bg-c::before{content:attr(data-scheme);font-size:11.5px;color:var(--muted);grid-column:1/-1}
-  .recipe .lb-row{grid-template-columns:1fr 56px}
-  .chart.desk{display:none} .chart.mob{display:block}
-  .cz-row{grid-template-columns:1fr 96px;grid-template-areas:"n v" "b b";row-gap:4px} .cz-row .lb-name{grid-area:n} .cz-row .cz-val{grid-area:v} .cz-row .cz-bars{grid-area:b}
-  .drill{grid-template-columns:minmax(0,1fr)}
-  .drill-list{flex-direction:row;overflow-x:auto;max-height:none}
-  .drill-list button{white-space:nowrap}
-  .tiles{grid-template-columns:1fr 1fr}
-  .tile{padding:14px}
-}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@media (forced-colors:active){.lb-dot,.key,.sw,.gb-bar,.st-true{forced-color-adjust:none}}
-"""
-
-JS = r"""
-(() => {
-  const root = document.documentElement;
-  try { const t = localStorage.getItem('loglens-theme'); if (t) root.dataset.theme = t; } catch (e) {}
-  document.querySelector('.theme').addEventListener('click', () => {
-    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('loglens-theme', root.dataset.theme); } catch (e) {}
-  });
-
-  // Tooltips: one element, filled with textContent only.
-  const tt = document.querySelector('.tt');
-  function show(el, x, y) {
-    let d; try { d = JSON.parse(el.dataset.tip); } catch (e) { return; }
-    tt.replaceChildren();
-    const t = document.createElement('div'); t.className = 't'; t.textContent = d.t; tt.append(t);
-    for (const [k, v] of d.r) {
-      const r = document.createElement('div'); r.className = 'r';
-      const a = document.createElement('span'); a.textContent = k;
-      const b = document.createElement('b'); b.textContent = v;
-      r.append(a, b); tt.append(r);
-    }
-    tt.hidden = false;
-    const w = tt.offsetWidth, h = tt.offsetHeight;
-    let left = x + 14, top = y + 14;
-    if (left + w > innerWidth - 8) left = x - w - 14;
-    if (top + h > innerHeight - 8) top = y - h - 14;
-    tt.style.left = Math.max(8, left) + 'px'; tt.style.top = Math.max(8, top) + 'px';
-  }
-  const hide = () => { tt.hidden = true; };
-  document.addEventListener('pointermove', e => {
-    const el = e.target.closest('[data-tip]');
-    if (el) show(el, e.clientX, e.clientY); else hide();
-  });
-  document.addEventListener('focusin', e => {
-    const el = e.target.closest('[data-tip]');
-    if (!el) return hide();
-    const r = el.getBoundingClientRect(); show(el, r.left + r.width / 2, r.bottom);
-  });
-  document.addEventListener('scroll', hide, { passive: true });
-
-  // Metric toggle on the leaderboard.
-  document.querySelectorAll('.toggle:not(.groups) button').forEach(btn => btn.addEventListener('click', () => {
-    btn.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b === btn));
-    document.querySelectorAll('.lb[data-metric]').forEach(l => l.hidden = l.dataset.metric !== btn.dataset.show);
-  }));
-
-  // Session drill-down.
-  const data = JSON.parse(document.getElementById('drill-data').textContent);
-  const list = document.querySelector('.drill-list');
-  const view = document.querySelector('.drill-view');
-  const MODEL = { pca: 'PCA', lightgbm: 'LightGBM', iforest: 'Isolation Forest', deeplog_end_tuned_logprob: 'LSTM' };
-  const fmt = s => s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
-
-  function render(s) {
-    view.replaceChildren();
-    const meta = document.createElement('div'); meta.className = 'meta';
-    const add = (label, value) => { const sp = document.createElement('span'); sp.append(label + ' '); const b = document.createElement('b'); b.textContent = value; sp.append(b); meta.append(sp); };
-    add('Block', s.block_id); add('Label', s.label ? 'anomalous' : 'normal');
-    add('Events', String(s.n_events)); add('Open for', fmt(s.duration_s));
-    add('Sessions with this exact sequence', s.sessions_like_this.toLocaleString());
-    const badges = document.createElement('div'); badges.className = 'badges';
-    for (const [k, v] of Object.entries(MODEL)) {
-      const b = document.createElement('span'); const on = s.flagged_by.includes(k);
-      b.className = 'badge' + (on ? ' on' : ''); b.textContent = v + (on ? ' flags it' : ' passes it'); badges.append(b);
-    }
-    const tape = document.createElement('div'); tape.className = 'tape';
-    s.events.forEach((e, i) => {
-      const c = document.createElement('span');
-      c.className = 'chip' + (i === s.trigger ? ' trig' : '');
-      c.style.setProperty('--s', Math.min(1, s.surprise[i] / 8).toFixed(3));
-      c.textContent = e; c.tabIndex = 0;
-      c.dataset.tip = JSON.stringify({ t: e + (i === s.trigger ? '  (fires here)' : ''), r: [['Template', data.templates[e] || e], ['Surprise (-log p)', s.surprise[i].toFixed(2)], ['Position', (i + 1) + ' of ' + s.events.length]] });
-      tape.append(c);
-    });
-    const scale = document.createElement('div'); scale.className = 'scale';
-    scale.append('Expected'); scale.append(document.createElement('i')); scale.append('Surprising');
-    view.append(meta, badges, tape, scale);
-  }
-  function group(g) {
-    document.querySelectorAll('.toggle.groups button').forEach(b => b.setAttribute('aria-selected', b.dataset.group === g));
-    list.replaceChildren();
-    const items = data.sessions.filter(s => s.group === g);
-    items.forEach((s, i) => {
-      const li = document.createElement('li'); const b = document.createElement('button');
-      b.type = 'button'; b.setAttribute('aria-pressed', i === 0);
-      b.append(s.block_id.slice(0, 16) + '…');
-      const n = document.createElement('span'); n.textContent = s.n_events + ' ev'; b.append(n);
-      b.addEventListener('click', () => { list.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); render(s); });
-      li.append(b); list.append(li);
-    });
-    if (items.length) render(items[0]); else view.textContent = 'No sessions in this group.';
-  }
-  document.querySelectorAll('.toggle.groups button').forEach(b => b.addEventListener('click', () => group(b.dataset.group)));
-  group('pca_missed_lstm_caught');
-})();
 """
 
 

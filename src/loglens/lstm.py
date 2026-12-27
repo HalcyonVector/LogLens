@@ -38,8 +38,8 @@ import mlflow
 import numpy as np
 import pandas as pd
 import torch
-from torch import nn
 from sklearn.metrics import average_precision_score
+from torch import nn
 
 from loglens import config, runlog
 from loglens.baselines import leakage_gap, random_split
@@ -131,7 +131,7 @@ def train(train_w, val_w, n_classes: int, seed: int, hidden: int = HIDDEN) -> tu
     p = w / w.sum()
     rng = np.random.default_rng(seed)
     best, best_state, bad, history = float("inf"), None, 0, []
-    for epoch in range(MAX_EPOCHS):
+    for _epoch in range(MAX_EPOCHS):
         model.train()
         draws = rng.choice(len(X), size=SAMPLES_PER_EPOCH, p=p)
         for i in range(0, len(draws), BATCH):
@@ -199,10 +199,14 @@ def stat(values: list[float]) -> dict:
 def build_ctx(dataset: str) -> dict:
     vocab = vocabulary(dataset)
     enc = encoder(vocab + ["END"])
-    df = pd.read_parquet(
-        config.GOLD / f"{dataset}_sessions",
-        columns=[config.session_col(dataset), "events", "seq_hash", "split", "label", "order"],
-    ).sort_values("order").reset_index(drop=True)
+    df = (
+        pd.read_parquet(
+            config.GOLD / f"{dataset}_sessions",
+            columns=[config.session_col(dataset), "events", "seq_hash", "split", "label", "order"],
+        )
+        .sort_values("order")
+        .reset_index(drop=True)
+    )
     first = df.drop_duplicates("seq_hash")  # distinct sequences, encoded once
     return {
         "dataset": dataset,
@@ -298,7 +302,12 @@ def tune(dataset: str) -> None:
             print(f"tune h={cfg['h']:2d} hidden={cfg['hidden']:3d}: resumed from checkpoint", flush=True)
             continue
         r = fit_and_score(ctx, distinct, split, cfg, SEEDS[0])
-        row = {**cfg, "epochs": r["info"]["epochs"], "best_val_loss": r["info"]["best_val_loss"], "train_s": r["train_s"]}
+        row = {
+            **cfg,
+            "epochs": r["info"]["epochs"],
+            "best_val_loss": r["info"]["best_val_loss"],
+            "train_s": r["train_s"],
+        }
         for name, s in (("nll", r["s_nll"]), ("rank", r["s_rank"])):
             thr = best_f1_threshold(y[va], s[va])
             row[f"val_{name}_pr_auc"] = round(float(average_precision_score(y[va], s[va])), 6)
@@ -314,7 +323,15 @@ def tune(dataset: str) -> None:
     # Highest validation PR-AUC wins; on a tie, the smaller model.
     best = max(rows, key=lambda r: (r["val_nll_pr_auc"], -r["hidden"], -r["h"]))
     chosen = {"h": best["h"], "hidden": best["hidden"]}
-    runlog.write(dataset, "lstm_tune", {"chosen": chosen, "chosen_by": "validation PR-AUC of the log-probability score (END variant, chronological split, seed 0)", "grid": rows})
+    runlog.write(
+        dataset,
+        "lstm_tune",
+        {
+            "chosen": chosen,
+            "chosen_by": "validation PR-AUC of the log-probability score (END variant, chronological split, seed 0)",
+            "grid": rows,
+        },
+    )
     (config.DASHBOARD / f"{dataset}_lstm_tune.json").write_text(json.dumps({"chosen": chosen, "grid": rows}, indent=2))
     checkpoint_clear(f"tune_{dataset}_")
 
@@ -370,7 +387,9 @@ def run_variant(variant: str, cfg: dict, ctx: dict, fit=None) -> dict:
                 **prf(y_all[u], (s_rank[u] >= m["threshold"]).astype(int)),
                 "pr_auc": round(float(average_precision_score(y_all[u], s_rank[u])), 6),
             }
-            m["nll_score"] = {k: m_nll[k] for k in ("precision", "recall", "f1", "fpr", "pr_auc", "prevalence", "threshold")}
+            m["nll_score"] = {
+                k: m_nll[k] for k in ("precision", "recall", "f1", "fpr", "pr_auc", "prevalence", "threshold")
+            }
             m["nll_score"]["unseen_f1"] = prf(y_all[u], (s_nll[u] >= m_nll["threshold"]).astype(int))["f1"]
             m["train"] = info
             m["train_s"] = r["train_s"]
@@ -399,14 +418,30 @@ def run_variant(variant: str, cfg: dict, ctx: dict, fit=None) -> dict:
             with mlflow.start_run(run_name=f"{variant}-{proto}-seed{seed}"):
                 mlflow.set_tags({"model": variant, "protocol": proto, "dataset": ctx["dataset"]})
                 mlflow.log_params(
-                    {"model": variant, "protocol": proto, "seed": seed, **cfg, **r.get("params", {}),
-                     "g": m["g"], "end_event": cfg["end"], "epochs": info["epochs"]}
+                    {
+                        "model": variant,
+                        "protocol": proto,
+                        "seed": seed,
+                        **cfg,
+                        **r.get("params", {}),
+                        "g": m["g"],
+                        "end_event": cfg["end"],
+                        "epochs": info["epochs"],
+                    }
                 )
                 mlflow.log_metrics(
-                    {"test_precision": m["precision"], "test_recall": m["recall"], "test_f1": m["f1"],
-                     "test_pr_auc": m["pr_auc"], "test_fpr": m["fpr"], "val_f1": m["val"]["f1"],
-                     "unseen_test_f1": m["unseen_only"]["f1"], "nll_test_f1": m_nll["f1"],
-                     "nll_test_pr_auc": m_nll["pr_auc"], "train_s": m["train_s"]}
+                    {
+                        "test_precision": m["precision"],
+                        "test_recall": m["recall"],
+                        "test_f1": m["f1"],
+                        "test_pr_auc": m["pr_auc"],
+                        "test_fpr": m["fpr"],
+                        "val_f1": m["val"]["f1"],
+                        "unseen_test_f1": m["unseen_only"]["f1"],
+                        "nll_test_f1": m_nll["f1"],
+                        "nll_test_pr_auc": m_nll["pr_auc"],
+                        "train_s": m["train_s"],
+                    }
                 )
             checkpoint_save(
                 key,
@@ -499,18 +534,27 @@ def export_ranks(dataset: str, only: list[str] | None = None, save: bool = False
         m_rank = evaluate(y[va], r["s_rank"][va], y[te], r["s_rank"][te])
         m_nll = evaluate(y[va], r["s_nll"][va], y[te], r["s_nll"][te])
         same = m_rank["f1"] == seed0["f1"] and m_nll["f1"] == seed0["nll_score"]["f1"]
-        print(f"{variant}: top-g F1 {m_rank['f1']} (recorded {seed0['f1']}), log-prob F1 {m_nll['f1']} "
-              f"(recorded {seed0['nll_score']['f1']}) -> {'reproduced' if same else 'MISMATCH'}", flush=True)
+        print(
+            f"{variant}: top-g F1 {m_rank['f1']} (recorded {seed0['f1']}), log-prob F1 {m_nll['f1']} "
+            f"(recorded {seed0['nll_score']['f1']}) -> {'reproduced' if same else 'MISMATCH'}",
+            flush=True,
+        )
         if not same:
             raise SystemExit(f"{variant} did not reproduce its recorded seed-0 result")
         if save:  # weights for the streaming replay, which scores events one at a time
             MODELS_DIR.mkdir(parents=True, exist_ok=True)
-            torch.save({"state": r["model"].state_dict(), "config": cfg, "n_classes": ctx["n_classes"],
-                        "threshold_rank": m_rank["threshold"], "threshold_nll": m_nll["threshold"]},
-                       MODELS_DIR / f"{dataset}_{variant}_seed0.pt")
+            torch.save(
+                {
+                    "state": r["model"].state_dict(),
+                    "config": cfg,
+                    "n_classes": ctx["n_classes"],
+                    "threshold_rank": m_rank["threshold"],
+                    "threshold_nll": m_nll["threshold"],
+                },
+                MODELS_DIR / f"{dataset}_{variant}_seed0.pt",
+            )
         per_sequence = {
-            str(h): {"ranks": v["ranks"].tolist(), "nll": v["nll"].tolist()}
-            for h, v in r["by_hash"].items()
+            str(h): {"ranks": v["ranks"].tolist(), "nll": v["nll"].tolist()} for h, v in r["by_hash"].items()
         }
         (config.GOLD / f"{dataset}_{variant}_ranks.json").write_text(json.dumps(per_sequence))
 

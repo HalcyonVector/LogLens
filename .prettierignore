@@ -1,0 +1,5 @@
+# Built page, saved data and prose are left exactly as written.
+docs/
+data/
+*.md
+*.yml

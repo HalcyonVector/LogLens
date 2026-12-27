@@ -22,9 +22,9 @@ import json
 import sys
 from collections import defaultdict
 
-from pyspark.sql import Column, DataFrame, Window, functions as F
-
 from drain3 import TemplateMiner
+from pyspark.sql import Column, DataFrame, Window
+from pyspark.sql import functions as F
 
 from loglens import config, runlog
 from loglens.masking import mask_col
@@ -72,7 +72,9 @@ def gt_lines(spark, dataset: str) -> DataFrame:
     structured = spark.read.csv(str(gt_dir / "BGL_full.log_structured.csv"), header=True, escape='"').select(
         F.col("LineId").cast("int").alias("LineId"), F.col("EventId").alias("gt")
     )
-    key = full.join(structured, "LineId").select("ts", "node", "message", "gt").dropDuplicates(["ts", "node", "message"])
+    key = (
+        full.join(structured, "LineId").select("ts", "node", "message", "gt").dropDuplicates(["ts", "node", "message"])
+    )
     lines = bronze.select("line_id", "ts", "node", "message")
     return lines.join(key, ["ts", "node", "message"]).select("line_id", "ts", "gt")
 
@@ -101,11 +103,7 @@ def grouping_accuracy(cells: list[tuple[str, str, int]], unk: str = "UNK") -> di
         pred_to_gt[p].add(g)
         gt_to_pred[g].add(p)
         total += n
-    correct = sum(
-        n
-        for p, g, n in cells
-        if p != unk and len(pred_to_gt[p]) == 1 and len(gt_to_pred[g]) == 1
-    )
+    correct = sum(n for p, g, n in cells if p != unk and len(pred_to_gt[p]) == 1 and len(gt_to_pred[g]) == 1)
     return {
         "lines": total,
         "correct": correct,
@@ -153,13 +151,17 @@ def run(dataset: str) -> None:
                 .select("block_id", F.col("s.gt").alias("ours"))
             )
             compared = traces.join(ours, "block_id", "full_outer")
-            trace_check = compared.agg(
-                F.count("*").alias("blocks"),
-                F.sum((F.col("ours") == F.col("published")).cast("int")).alias("exact"),
-                F.sum((F.sort_array("ours") == F.sort_array("published")).cast("int")).alias("same_events"),
-                F.sum(F.col("ours").isNull().cast("int")).alias("missing_ours"),
-                F.sum(F.col("published").isNull().cast("int")).alias("missing_published"),
-            ).first().asDict()
+            trace_check = (
+                compared.agg(
+                    F.count("*").alias("blocks"),
+                    F.sum((F.col("ours") == F.col("published")).cast("int")).alias("exact"),
+                    F.sum((F.sort_array("ours") == F.sort_array("published")).cast("int")).alias("same_events"),
+                    F.sum(F.col("ours").isNull().cast("int")).alias("missing_ours"),
+                    F.sum(F.col("published").isNull().cast("int")).alias("missing_published"),
+                )
+                .first()
+                .asDict()
+            )
         unmatched_gt = sum(n for _, g, _, n in contingency if g == "NONE")
 
     overall = grouping_accuracy([(p, g, n) for p, g, _, n in contingency])
@@ -251,7 +253,15 @@ def sweep(dataset: str) -> None:
         )
 
     best = max(results, key=lambda r: (r["val"]["grouping_accuracy"], -r["templates"]))
-    runlog.write(dataset, "parse_sweep", {"chosen_drain_sim_th": best["drain_sim_th"], "chosen_by": "val grouping accuracy, then fewer templates", "results": results})
+    runlog.write(
+        dataset,
+        "parse_sweep",
+        {
+            "chosen_drain_sim_th": best["drain_sim_th"],
+            "chosen_by": "val grouping accuracy, then fewer templates",
+            "results": results,
+        },
+    )
     (config.DASHBOARD / f"{dataset}_parse_sweep.json").write_text(
         json.dumps({"chosen": best["drain_sim_th"], "results": results}, indent=2)
     )

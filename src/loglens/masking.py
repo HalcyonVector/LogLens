@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 
-from pyspark.sql import Column, functions as F
+from pyspark.sql import Column
+from pyspark.sql import functions as F
 
 from loglens.config import parent
 
@@ -45,9 +46,7 @@ MASKS = MASKS_BY_DATASET["hdfs"]
 
 BLOCK_RE = r"blk_-?\d+"
 
-_COMPILED = {
-    ds: [(f"<{name}>", re.compile(p)) for name, p in masks] for ds, masks in MASKS_BY_DATASET.items()
-}
+_COMPILED = {ds: [(f"<{name}>", re.compile(p)) for name, p in masks] for ds, masks in MASKS_BY_DATASET.items()}
 
 
 def masks_for(dataset: str) -> list[tuple[str, str]]:

@@ -15,9 +15,9 @@ def test_masking_hides_real_events_only_and_at_least_one_each():
     x = batch_tensor([[1, 2], [3, 4, 5, 1, 2, 3, 4, 5]], m.dist_id)
     masked, target = mask_batch(x, m.mask_id, np.random.default_rng(0))
     hidden = masked == m.mask_id
-    assert hidden.any(dim=1).all()                     # every session predicts something
-    assert not hidden[:, 0].any()                      # never the DIST token
-    assert not hidden[x == PAD].any()                  # never padding
+    assert hidden.any(dim=1).all()  # every session predicts something
+    assert not hidden[:, 0].any()  # never the DIST token
+    assert not hidden[x == PAD].any()  # never padding
     assert (target[hidden] == x[hidden]).all() and (target[~hidden] == -100).all()
 
 
@@ -42,7 +42,7 @@ def test_the_hidden_event_cannot_be_seen():
     m = model()
     a = batch_tensor([[1, 2, 3]], m.dist_id)
     b = batch_tensor([[1, 4, 3]], m.dist_id)
-    a[0, 2] = b[0, 2] = m.mask_id                      # hide the second event in both
+    a[0, 2] = b[0, 2] = m.mask_id  # hide the second event in both
     with torch.no_grad():
         assert torch.allclose(m(a)[0][0, 2], m(b)[0][0, 2])
 

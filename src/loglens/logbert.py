@@ -34,7 +34,7 @@ import torch
 from torch import nn
 
 from loglens import config, runlog
-from loglens.lstm import PAD, SEEDS, UNK_RANK, build_ctx, checkpoint_clear, run_variant, seed_everything, sequences
+from loglens.lstm import PAD, SEEDS, UNK_RANK, build_ctx, checkpoint_clear, run_variant, seed_everything
 
 D_MODEL, HEADS, LAYERS, FF, DROPOUT = 64, 4, 2, 128, 0.1
 MAX_LEN = 512
@@ -246,9 +246,24 @@ def run(dataset: str) -> None:
     mlflow.set_tracking_uri(f"file:{config.ROOT / 'mlruns'}")
     mlflow.set_experiment(f"{dataset}-baselines")
     out = {v: run_variant(v, cfg, ctx, fit=fit_and_score) for v, cfg in VARIANTS.items()}
-    runlog.write(dataset, "logbert", {**{v: {"config": o["config"], "results": o["results"], "leakage_gap": o["leakage_gap"]} for v, o in out.items()}, "seeds": list(SEEDS)})
+    runlog.write(
+        dataset,
+        "logbert",
+        {
+            **{
+                v: {"config": o["config"], "results": o["results"], "leakage_gap": o["leakage_gap"]}
+                for v, o in out.items()
+            },
+            "seeds": list(SEEDS),
+        },
+    )
     export = {
-        v: {"config": o["config"], "results": o["results"], "leakage_gap": o["leakage_gap"], "pr_curves_chrono_test": o["curves"]}
+        v: {
+            "config": o["config"],
+            "results": o["results"],
+            "leakage_gap": o["leakage_gap"],
+            "pr_curves_chrono_test": o["curves"],
+        }
         for v, o in out.items()
     }
     (config.DASHBOARD / f"{dataset}_logbert.json").write_text(json.dumps(export, indent=2))

@@ -25,3 +25,7 @@ __pycache__/
 
 # local editor and agent settings
 .claude/
+
+# linting
+node_modules/
+.ruff_cache/

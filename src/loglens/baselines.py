@@ -46,7 +46,17 @@ MODELS = ("warn_rule", "seq_lookup", "pca", "iforest", "lightgbm")
 def load(dataset: str) -> pd.DataFrame:
     df = pd.read_parquet(
         config.GOLD / f"{dataset}_sessions",
-        columns=[config.session_col(dataset), "counts", "n_events", "n_warn", "seq_hash", "count_hash", "split", "label", "order"],
+        columns=[
+            config.session_col(dataset),
+            "counts",
+            "n_events",
+            "n_warn",
+            "seq_hash",
+            "count_hash",
+            "split",
+            "label",
+            "order",
+        ],
     )
     return df.sort_values("order").reset_index(drop=True)
 
@@ -107,7 +117,8 @@ def score_lightgbm(d: dict) -> tuple[np.ndarray, dict]:
         verbose=-1,
     )
     model.fit(
-        X[tr], y[tr],
+        X[tr],
+        y[tr],
         eval_set=[(X[va], y[va])],
         eval_metric="average_precision",
         callbacks=[lgb.early_stopping(100, verbose=False)],

@@ -25,13 +25,7 @@ def run(dataset: str) -> None:
     bronze = spark.read.parquet(str(config.BRONZE / dataset)).cache()
     total = bronze.count()
 
-    per_hour = (
-        bronze.groupBy("hour")
-        .pivot("level")
-        .count()
-        .na.fill(0)
-        .orderBy("hour")
-    )
+    per_hour = bronze.groupBy("hour").pivot("level").count().na.fill(0).orderBy("hour")
     levels = bronze.groupBy("level").count().orderBy(F.desc("count"))
     components = (
         bronze.groupBy("component")
@@ -43,9 +37,7 @@ def run(dataset: str) -> None:
     )
     # How many distinct blocks a line mentions: motivates the explode in sessionization.
     blocks_per_line = (
-        bronze.select(
-            F.size(F.regexp_extract_all("message", F.lit(BLOCK_RE), F.lit(0))).alias("n")
-        )
+        bronze.select(F.size(F.regexp_extract_all("message", F.lit(BLOCK_RE), F.lit(0))).alias("n"))
         .groupBy("n")
         .count()
         .orderBy("n")

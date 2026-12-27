@@ -48,7 +48,13 @@ def run(dataset: str) -> None:
             "unk_rate_by_period": {k: v["unk_rate"] for k, v in parse["unk_by_period"].items()},
             "parser_fit": parse["fit"].get("parser_fit", "train"),
         }
-        print(scheme, alerts, out[scheme]["test_alert_share_unseen_categories"], out[scheme]["unk_rate_by_period"], flush=True)
+        print(
+            scheme,
+            alerts,
+            out[scheme]["test_alert_share_unseen_categories"],
+            out[scheme]["unk_rate_by_period"],
+            flush=True,
+        )
     runlog.write(dataset, "drift", out)
     (config.DASHBOARD / f"{dataset}_drift.json").write_text(json.dumps(out, indent=2))
     spark.stop()

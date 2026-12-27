@@ -64,9 +64,7 @@ STREAM = config.DATA / "stream"
 STATE_PARTITIONS = 8
 
 STATE_FIELDS = ("first_ms", "last_ms", "n", "hist", "counts", "dl_ms", "end_max", "end_ms", "closed")
-STATE_SCHEMA = (
-    "first_ms long, last_ms long, n int, hist string, counts string, dl_ms long, end_max double, end_ms long, closed int"
-)
+STATE_SCHEMA = "first_ms long, last_ms long, n int, hist string, counts string, dl_ms long, end_max double, end_ms long, closed int"
 OUT_SCHEMA = "block_id string, model string, timeout_s long, flagged int, decided_ms long, first_ms long, n_events int"
 
 
@@ -84,8 +82,17 @@ class Models:
 
 
 def new_state(n_vocab: int) -> dict:
-    return {"first_ms": -1, "last_ms": -1, "n": 0, "hist": "", "counts": ",".join(["0"] * n_vocab),
-            "dl_ms": -1, "end_max": -1.0, "end_ms": -1, "closed": 0}
+    return {
+        "first_ms": -1,
+        "last_ms": -1,
+        "n": 0,
+        "hist": "",
+        "counts": ",".join(["0"] * n_vocab),
+        "dl_ms": -1,
+        "end_max": -1.0,
+        "end_ms": -1,
+        "closed": 0,
+    }
 
 
 def window(hist: list[int], h: int) -> list[int]:
@@ -93,8 +100,9 @@ def window(hist: list[int], h: int) -> list[int]:
     return [0] * (h - len(last)) + last  # left-padded, as in training
 
 
-def advance(st: dict, ts_ms, classes, slots, watermark_ms: int, flush_ms: int, log_end_ms: int,
-            timeouts_ms: tuple, M: Models) -> list[tuple]:
+def advance(
+    st: dict, ts_ms, classes, slots, watermark_ms: int, flush_ms: int, log_end_ms: int, timeouts_ms: tuple, M: Models
+) -> list[tuple]:
     """Apply new events (in log order) and the watermark to one block; return its new decisions.
 
     A decision is (model, timeout_s, flagged, decided_ms, first_ms, n_events). For each finite
@@ -154,7 +162,7 @@ def advance(st: dict, ts_ms, classes, slots, watermark_ms: int, flush_ms: int, l
         close_due(watermark_ms, strict=False)
         if watermark_ms >= flush_ms and not st["closed"] >> n_t & 1:
             close(n_t, log_end_ms)
-    st["hist"] = ",".join(map(str, hist[-M.h:]))
+    st["hist"] = ",".join(map(str, hist[-M.h :]))
     st["counts"] = ",".join(str(int(c)) for c in counts)
     return out
 
@@ -183,11 +191,17 @@ def fit_pca(dataset: str) -> dict:
     idf = np.log((1 + tr.sum()) / (1 + (X[tr] > 0).sum(axis=0))) + 1.0
     Z = X * idf
     mu = Z[tr].mean(axis=0)
-    P = PCA(n_components=base["params"]["variance_kept"], svd_solver="full", random_state=SEED).fit(Z[tr] - mu).components_
+    P = (
+        PCA(n_components=base["params"]["variance_kept"], svd_solver="full", random_state=SEED)
+        .fit(Z[tr] - mu)
+        .components_
+    )
     Zc = Z - mu
     resid = Zc - (Zc @ P.T) @ P
     s = np.einsum("ij,ij->i", resid, resid)
-    saved = pd.read_parquet(config.GOLD / f"{dataset}_baseline_scores.parquet", columns=[config.session_col(dataset), "pca"])
+    saved = pd.read_parquet(
+        config.GOLD / f"{dataset}_baseline_scores.parquet", columns=[config.session_col(dataset), "pca"]
+    )
     saved = saved.set_index(config.session_col(dataset))["pca"].reindex(df[config.session_col(dataset)]).to_numpy()
     if not np.allclose(s, saved, rtol=1e-9, atol=1e-9):
         raise SystemExit("refitted PCA does not reproduce the baseline's scores")
@@ -243,8 +257,18 @@ def worker_models(blob: bytes) -> Models:
 
     if dl_ck["config"]["h"] != en_ck["config"]["h"]:
         raise SystemExit("both LSTMs must share a history length")
-    _WORKER["m"] = Models(rank, nll, pca_score, dl_ck["threshold_rank"], en_ck["threshold_nll"], pca["threshold"],
-                          dl_ck["config"]["h"], spec["unk"], spec["end"], spec["n_vocab"])
+    _WORKER["m"] = Models(
+        rank,
+        nll,
+        pca_score,
+        dl_ck["threshold_rank"],
+        en_ck["threshold_nll"],
+        pca["threshold"],
+        dl_ck["config"]["h"],
+        spec["unk"],
+        spec["end"],
+        spec["n_vocab"],
+    )
     return _WORKER["m"]
 
 
@@ -289,10 +313,12 @@ def prepare(dataset: str) -> dict:
     timeouts = timeouts_s(dataset)
     sentinels = [last + timedelta(seconds=max(timeouts) + 3600 * k) for k in (1, 2)]
     files = [(b, sorted(rows)) for b, rows in sorted(bins.items())]
-    files += [(10**6 + k, [(10**9 + k, s.strftime("%y%m%d %H%M%S") + " 0 INFO loglens.Replay: end of replay blk_0")])
-              for k, s in enumerate(sentinels)]
+    files += [
+        (10**6 + k, [(10**9 + k, s.strftime("%y%m%d %H%M%S") + " 0 INFO loglens.Replay: end of replay blk_0")])
+        for k, s in enumerate(sentinels)
+    ]
     base = time.time() - len(files) - 10
-    for n_, (b, rows) in enumerate(files):
+    for n_, (_b, rows) in enumerate(files):
         path = src / f"part-{n_:05d}.parquet"
         pq.write_table(pa.table({"line_id": [r[0] for r in rows], "value": [r[1] for r in rows]}), path)
         os.utime(path, (base + n_, base + n_))  # the file source reads in modification order
@@ -341,7 +367,9 @@ def run_stream(dataset: str, meta: dict) -> dict:
         "deeplog": (MODELS_DIR / f"{dataset}_deeplog_seed0.pt").read_bytes(),
         "deeplog_end_tuned": (MODELS_DIR / f"{dataset}_deeplog_end_tuned_seed0.pt").read_bytes(),
         "pca": fit_pca(dataset),
-        "unk": enc["UNK"], "end": enc["END"], "n_vocab": len(vocab),
+        "unk": enc["UNK"],
+        "end": enc["END"],
+        "n_vocab": len(vocab),
     }
     timeouts_ms = tuple(t * 1000 for t in meta["timeouts_s"])
     flush_ms, log_end_ms = ms(meta["flush"]), ms(meta["log_end"])
@@ -359,7 +387,11 @@ def run_stream(dataset: str, meta: dict) -> dict:
             ts, cls, slots = [], [], []
         else:
             frames = list(pdfs)
-            pdf = pd.concat(frames).sort_values(["ts_ms", "line_id"]) if frames else pd.DataFrame(columns=["ts_ms", "event_id"])
+            pdf = (
+                pd.concat(frames).sort_values(["ts_ms", "line_id"])
+                if frames
+                else pd.DataFrame(columns=["ts_ms", "event_id"])
+            )
             ts = pdf["ts_ms"].tolist()
             cls = [enc_b.value[e] for e in pdf["event_id"]]
             slots = [slot_b.value[e] for e in pdf["event_id"]]
@@ -379,7 +411,11 @@ def run_stream(dataset: str, meta: dict) -> dict:
     test_blocks = (
         spark.read.parquet(str(config.GOLD / f"{dataset}_split")).filter(F.col("split") == "test").select("block_id")
     )
-    raw = spark.readStream.schema("line_id long, value string").option("maxFilesPerTrigger", 1).parquet(str(STREAM / "replay"))
+    raw = (
+        spark.readStream.schema("line_id long, value string")
+        .option("maxFilesPerTrigger", 1)
+        .parquet(str(STREAM / "replay"))
+    )
     lines = parse_lines(raw, cfg).withWatermark("ts", "0 seconds")  # before the join, so the sentinels count
     events = (
         lines.withColumn("event_id", match_regex(lines, templates, dataset))
@@ -394,13 +430,21 @@ def run_stream(dataset: str, meta: dict) -> dict:
     shutil.rmtree(out, ignore_errors=True)
     shutil.rmtree(ckpt, ignore_errors=True)
     t0 = time.perf_counter()
-    q = (decided.writeStream.format("parquet").option("path", str(out)).option("checkpointLocation", str(ckpt))
-         .outputMode("append").trigger(availableNow=True).start())
+    q = (
+        decided.writeStream.format("parquet")
+        .option("path", str(out))
+        .option("checkpointLocation", str(ckpt))
+        .outputMode("append")
+        .trigger(availableNow=True)
+        .start()
+    )
     q.awaitTermination()
     wall = time.perf_counter() - t0
     progress = [p for p in q.recentProgress if p.get("numInputRows") is not None]
     spark.stop()
-    batches = [{"rows": int(p["numInputRows"]), "ms": int(p["durationMs"].get("triggerExecution", 0))} for p in progress]
+    batches = [
+        {"rows": int(p["numInputRows"]), "ms": int(p["durationMs"].get("triggerExecution", 0))} for p in progress
+    ]
     return {"wall_s": round(wall, 1), "batches": batches}
 
 
@@ -409,7 +453,9 @@ def run_stream(dataset: str, meta: dict) -> dict:
 
 def analyse(dataset: str, meta: dict, processing: dict) -> dict:
     d = pd.read_parquet(STREAM / "decisions")
-    gold = pd.read_parquet(config.GOLD / f"{dataset}_sessions", columns=["block_id", "seq_hash", "n_events", "split", "label", "start_ts"])
+    gold = pd.read_parquet(
+        config.GOLD / f"{dataset}_sessions", columns=["block_id", "seq_hash", "n_events", "split", "label", "start_ts"]
+    )
     test = gold[gold["split"] == "test"].set_index("block_id")
     d = d.join(test[["label"]], on="block_id")
     log_end_ms, start_ms = ms(meta["log_end"]), ms(meta["test_start"])
@@ -426,9 +472,16 @@ def analyse(dataset: str, meta: dict, processing: dict) -> dict:
 
     score = {
         "deeplog": (offline("deeplog", "ranks"), lstm["deeplog"]["results"]["chrono"]["seeds"]["0"]["threshold"]),
-        "deeplog_end": (offline("deeplog_end_tuned", "nll"), lstm["deeplog_end_tuned"]["results"]["chrono"]["seeds"]["0"]["nll_score"]["threshold"]),
-        "pca": (pd.read_parquet(config.GOLD / f"{dataset}_baseline_scores.parquet", columns=["block_id", "pca"])
-                .set_index("block_id")["pca"].reindex(test.index), base["pca"]["threshold"]),
+        "deeplog_end": (
+            offline("deeplog_end_tuned", "nll"),
+            lstm["deeplog_end_tuned"]["results"]["chrono"]["seeds"]["0"]["nll_score"]["threshold"],
+        ),
+        "pca": (
+            pd.read_parquet(config.GOLD / f"{dataset}_baseline_scores.parquet", columns=["block_id", "pca"])
+            .set_index("block_id")["pca"]
+            .reindex(test.index),
+            base["pca"]["threshold"],
+        ),
     }
     off = {m: (s >= thr).astype(int) for m, (s, thr) in score.items()}
 
@@ -441,7 +494,11 @@ def analyse(dataset: str, meta: dict, processing: dict) -> dict:
         # The stream scores one block at a time, so its floating point can differ from the batch
         # run's in the last digits; that only matters for a session sitting exactly on the threshold.
         tie = (score[m][0] - score[m][1]).abs() < TIE_TOLERANCE
-        agree[m] = {"sessions": int(s.notna().sum()), "disagree": int(bad.sum()), "disagree_off_threshold": int((bad & ~tie).sum())}
+        agree[m] = {
+            "sessions": int(s.notna().sum()),
+            "disagree": int(bad.sum()),
+            "disagree_off_threshold": int((bad & ~tie).sum()),
+        }
     pca_final = d[(d["model"] == "pca") & (d["timeout_s"] == END_OF_LOG)]
     checks = {
         "every_test_session_decided": all(a["sessions"] == len(test) for a in agree.values()),
@@ -454,22 +511,38 @@ def analyse(dataset: str, meta: dict, processing: dict) -> dict:
         if m == "deeplog":
             g = g.sort_values("decided_ms").drop_duplicates("block_id")
         y, f = g["label"].to_numpy(), g["flagged"].to_numpy()
-        tp, fp, fn = int(((y == 1) & (f == 1)).sum()), int(((y == 0) & (f == 1)).sum()), int(((y == 1) & (f == 0)).sum())
+        tp, fp, fn = (
+            int(((y == 1) & (f == 1)).sum()),
+            int(((y == 0) & (f == 1)).sum()),
+            int(((y == 1) & (f == 0)).sum()),
+        )
         p = tp / (tp + fp) if tp + fp else 0.0
         r = tp / (tp + fn) if tp + fn else 0.0
         caught = g[(g["label"] == 1) & (g["flagged"] == 1)]
         lat = (caught["decided_ms"] - caught["first_ms"]) / 1000
         alerts = g[g["flagged"] == 1]
-        rows.append({
-            "model": m, "timeout_s": int(t), "sessions": int(len(g)),
-            "precision": round(p, 6), "recall": round(r, 6), "f1": round(2 * p * r / (p + r) if p + r else 0.0, 6),
-            "tp": tp, "fp": fp, "fn": fn,
-            "alerts_before_log_end": int((alerts["decided_ms"] <= log_end_ms).sum()),
-            "caught_before_log_end": int((caught["decided_ms"] <= log_end_ms).sum()),
-            "false_alarms_per_hour": round(float(((alerts["label"] == 0) & (alerts["decided_ms"] <= log_end_ms)).sum()) / hours, 2),
-            "latency_s": {f"p{q}": round(float(np.percentile(lat, q)), 1) for q in (10, 50, 90)} if len(lat) else None,
-            "within_1_minute": round(float((lat <= 60).mean()), 4) if len(lat) else None,
-        })
+        rows.append(
+            {
+                "model": m,
+                "timeout_s": int(t),
+                "sessions": int(len(g)),
+                "precision": round(p, 6),
+                "recall": round(r, 6),
+                "f1": round(2 * p * r / (p + r) if p + r else 0.0, 6),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "alerts_before_log_end": int((alerts["decided_ms"] <= log_end_ms).sum()),
+                "caught_before_log_end": int((caught["decided_ms"] <= log_end_ms).sum()),
+                "false_alarms_per_hour": round(
+                    float(((alerts["label"] == 0) & (alerts["decided_ms"] <= log_end_ms)).sum()) / hours, 2
+                ),
+                "latency_s": {f"p{q}": round(float(np.percentile(lat, q)), 1) for q in (10, 50, 90)}
+                if len(lat)
+                else None,
+                "within_1_minute": round(float((lat <= 60).mean()), 4) if len(lat) else None,
+            }
+        )
     return {"meta": meta, "processing": processing, "results": rows, "agreement_with_offline": agree, "checks": checks}
 
 
@@ -492,7 +565,11 @@ def summarise_processing(meta: dict, proc: dict) -> dict:
 def run(dataset: str, prepare_only: bool = False, fresh: bool = False, analyse_only: bool = False) -> None:
     t = time.perf_counter()
     meta_path = STREAM / "replay_meta.json"
-    if not fresh and meta_path.exists() and json.loads(meta_path.read_text())["timeouts_s"] == list(timeouts_s(dataset)):
+    if (
+        not fresh
+        and meta_path.exists()
+        and json.loads(meta_path.read_text())["timeouts_s"] == list(timeouts_s(dataset))
+    ):
         meta = json.loads(meta_path.read_text())  # the replay files only depend on the raw log and the cutoff
     else:
         meta = prepare(dataset)
@@ -508,10 +585,23 @@ def run(dataset: str, prepare_only: bool = False, fresh: bool = False, analyse_o
         processing = summarise_processing(meta, proc)
         proc_path.write_text(json.dumps(processing, indent=2))
     result = analyse(dataset, meta, processing)
-    print(json.dumps({"checks": result["checks"], "agreement": result["agreement_with_offline"], "processing": result["processing"]}, indent=1), flush=True)
+    print(
+        json.dumps(
+            {
+                "checks": result["checks"],
+                "agreement": result["agreement_with_offline"],
+                "processing": result["processing"],
+            },
+            indent=1,
+        ),
+        flush=True,
+    )
     for r in result["results"]:
-        print(f"{r['model']:12s} T={r['timeout_s']:>6} F1={r['f1']:.3f} P={r['precision']:.3f} R={r['recall']:.3f} "
-              f"caught before end={r['caught_before_log_end']} median latency={r['latency_s'] and r['latency_s']['p50']}", flush=True)
+        print(
+            f"{r['model']:12s} T={r['timeout_s']:>6} F1={r['f1']:.3f} P={r['precision']:.3f} R={r['recall']:.3f} "
+            f"caught before end={r['caught_before_log_end']} median latency={r['latency_s'] and r['latency_s']['p50']}",
+            flush=True,
+        )
     runlog.write(dataset, "stream", result)
     (config.DASHBOARD / f"{dataset}_stream.json").write_text(json.dumps(result, indent=2))
     if not all(result["checks"].values()):

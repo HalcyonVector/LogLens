@@ -22,7 +22,12 @@ DATASETS = {
     "HDFS_v1": {"file": "HDFS_v1.zip", "md5": "76a24b4d9a6164d543fb275f89773260"},
     "BGL": {"file": "BGL.zip", "md5": "4452953c470f2d95fcb32d5f6e733f7a"},
     "Thunderbird": {"file": "Thunderbird.tar.gz", "md5": "0891b048df2919dc78c99c4428686b44", "size": 2_016_100_298},
-    "BGL_loghub2": {"file": "BGL.zip", "md5": "521ee643375bb6e9d0dd88636ff7ece1", "source": LOGHUB2, "archive": "BGL_loghub2.zip"},
+    "BGL_loghub2": {
+        "file": "BGL.zip",
+        "md5": "521ee643375bb6e9d0dd88636ff7ece1",
+        "source": LOGHUB2,
+        "archive": "BGL_loghub2.zip",
+    },
 }
 
 # Same root as the pipeline: LOGLENS_DATA when set (the Thunderbird volume), else ./data.

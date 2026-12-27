@@ -25,7 +25,8 @@ from __future__ import annotations
 import json
 import sys
 
-from pyspark.sql import Column, DataFrame, Window, functions as F
+from pyspark.sql import Column, DataFrame, Window
+from pyspark.sql import functions as F
 
 from loglens import config, runlog
 from loglens.masking import block_ids
@@ -46,11 +47,7 @@ def before(cutoff: dict) -> Column:
 
 def period(cutoffs: dict) -> Column:
     """Which period of the chronological split a line falls in."""
-    return (
-        F.when(before(cutoffs["val_start"]), "train")
-        .when(before(cutoffs["test_start"]), "val")
-        .otherwise("test")
-    )
+    return F.when(before(cutoffs["val_start"]), "train").when(before(cutoffs["test_start"]), "val").otherwise("test")
 
 
 def assign_sessions(lines: DataFrame, name: str) -> DataFrame:
@@ -91,9 +88,7 @@ def run(dataset: str) -> None:
         bronze = spark.read.parquet(str(config.BRONZE / config.parent(dataset)))
         cols = ["line_id", "ts", "message"] + (["alert"] if "alert" in cfg["fields"] else [])
         events = assign_sessions(bronze.select(*cols), dataset).cache()
-        first = events.groupBy(col).agg(
-            F.min(F.struct("ts", "line_id")).alias("f"), F.count("*").alias("n_events")
-        )
+        first = events.groupBy(col).agg(F.min(F.struct("ts", "line_id")).alias("f"), F.count("*").alias("n_events"))
         first = first.select(
             col,
             F.col("f.ts").alias("first_ts"),
@@ -108,9 +103,7 @@ def run(dataset: str) -> None:
         ranked = first.withColumn("order", F.row_number().over(order))
         ranked = ranked.withColumn(
             "split",
-            F.when(F.col("order") <= n_train, "train")
-            .when(F.col("order") <= n_train + n_val, "val")
-            .otherwise("test"),
+            F.when(F.col("order") <= n_train, "train").when(F.col("order") <= n_train + n_val, "val").otherwise("test"),
         )
 
         joined = ranked.join(session_labels(spark, dataset, events), col, "full_outer")

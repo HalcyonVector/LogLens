@@ -45,7 +45,7 @@ def test_events_after_a_close_do_not_count_for_that_timeout():
     st = new_state(3)
     out = feed(st, [0, 1000, 900_000, 901_000], [1, 1, 1, 1], wm=0)
     pca = [d for d in out if d[0] == "pca"]
-    assert pca == [("pca", 300, 0, 301_000, 0, 2)]   # closed by the gap, judged on 2 events
+    assert pca == [("pca", 300, 0, 301_000, 0, 2)]  # closed by the gap, judged on 2 events
     out = feed(st, [], [], wm=FLUSH)
     assert ("pca", END_OF_LOG, 1, LOG_END, 0, 4) in out  # the end-of-log verdict sees all 4
 

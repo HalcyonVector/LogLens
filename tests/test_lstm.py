@@ -1,15 +1,14 @@
-import numpy as np
 import torch
 
-from loglens.lstm import H, PAD, UNK_RANK, DeepLog, encoder, rank_sequences, weighted_windows, windows
+from loglens.lstm import PAD, UNK_RANK, DeepLog, H, encoder, rank_sequences, weighted_windows, windows
 
 
 def test_windows_left_pad_so_every_event_is_a_target():
     X, y = windows([5, 6, 7])
     assert X.shape == (3, H)
     assert list(y) == [5, 6, 7]
-    assert (X[0] == PAD).all()                  # first event predicted from padding only
-    assert list(X[2][-2:]) == [5, 6]            # third event sees the two before it
+    assert (X[0] == PAD).all()  # first event predicted from padding only
+    assert list(X[2][-2:]) == [5, 6]  # third event sees the two before it
 
 
 def test_weighted_windows_merge_identical_pairs():
@@ -58,4 +57,4 @@ def test_checkpoints_round_trip_and_clear(tmp_path, monkeypatch):
     assert lstm.checkpoint_load("run_x") == {"m": {"f1": 0.5}}
     lstm.checkpoint_clear("run_")
     assert lstm.checkpoint_load("run_x") is None
-    assert lstm.checkpoint_load("tune_y") == {"h": 5}   # other prefixes are kept
+    assert lstm.checkpoint_load("tune_y") == {"h": 5}  # other prefixes are kept

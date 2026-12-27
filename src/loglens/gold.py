@@ -54,9 +54,9 @@ def run(dataset: str) -> None:
             col,
             F.col("s.event_id").alias("events"),
             # Seconds from the session's first event to each event, for detection latency.
-            F.transform(
-                "s", lambda e: (e["ts"].cast("long") - F.col("start_ts").cast("long")).cast("int")
-            ).alias("offsets_s"),
+            F.transform("s", lambda e: (e["ts"].cast("long") - F.col("start_ts").cast("long")).cast("int")).alias(
+                "offsets_s"
+            ),
             "n_events",
             "n_warn",
             "start_ts",
@@ -80,16 +80,20 @@ def run(dataset: str) -> None:
         sessions.join(split, col, "inner").write.mode("overwrite").parquet(str(out))
 
         gold = spark.read.parquet(str(out))
-        stats = gold.agg(
-            F.count("*").alias("sessions"),
-            F.sum("n_events").alias("events"),
-            F.sum(F.aggregate("counts", F.lit(0), lambda a, x: a + x)).alias("counted"),
-            F.countDistinct("seq_hash").alias("distinct_sequences"),
-            F.countDistinct("count_hash").alias("distinct_count_vectors"),
-            F.max("n_events").alias("max_len"),
-            F.expr("percentile_approx(n_events, 0.5)").alias("median_len"),
-            F.sum("label").alias("anomalous_sessions"),
-        ).first().asDict()
+        stats = (
+            gold.agg(
+                F.count("*").alias("sessions"),
+                F.sum("n_events").alias("events"),
+                F.sum(F.aggregate("counts", F.lit(0), lambda a, x: a + x)).alias("counted"),
+                F.countDistinct("seq_hash").alias("distinct_sequences"),
+                F.countDistinct("count_hash").alias("distinct_count_vectors"),
+                F.max("n_events").alias("max_len"),
+                F.expr("percentile_approx(n_events, 0.5)").alias("median_len"),
+                F.sum("label").alias("anomalous_sessions"),
+            )
+            .first()
+            .asDict()
+        )
         silver_rows = silver.count()
         silver_lines = silver.select("line_id").distinct().count()
         split_sessions = split.count()

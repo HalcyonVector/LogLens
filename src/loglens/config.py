@@ -79,13 +79,26 @@ DATASETS = {
 # dataset from the split stage on; `parent` names the log it windows.
 SCHEMES = {
     # drain_sim_th: chosen per scheme by `parse_eval <scheme> --sweep` on validation grouping accuracy.
-    "bgl_1h": {"parent": "bgl", "session": {"kind": "time", "seconds": 3600}, "session_col": "session_id", "drain_sim_th": 0.8},
-    "bgl_20ev": {"parent": "bgl", "session": {"kind": "count", "size": 20}, "session_col": "session_id", "drain_sim_th": 0.7},
+    "bgl_1h": {
+        "parent": "bgl",
+        "session": {"kind": "time", "seconds": 3600},
+        "session_col": "session_id",
+        "drain_sim_th": 0.8,
+    },
+    "bgl_20ev": {
+        "parent": "bgl",
+        "session": {"kind": "count", "size": 20},
+        "session_col": "session_id",
+        "drain_sim_th": 0.7,
+    },
     # Same windows and split as bgl_20ev, but the parser is fitted on the whole log,
     # as log benchmarks usually do: measures how much that flatters the results.
     "bgl_20ev_allfit": {
-        "parent": "bgl", "session": {"kind": "count", "size": 20}, "session_col": "session_id",
-        "parser_fit": "all", "drain_sim_th": 0.7,
+        "parent": "bgl",
+        "session": {"kind": "count", "size": 20},
+        "session_col": "session_id",
+        "parser_fit": "all",
+        "drain_sim_th": 0.7,
     },
 }
 

@@ -50,12 +50,12 @@ def test_grouping_accuracy_perfect_one_to_one():
 
 def test_grouping_accuracy_merge_split_and_unk_are_wrong():
     cells = [
-        ("T01", "E5", 10),   # T01 also holds E6 lines: a merge, both wrong
+        ("T01", "E5", 10),  # T01 also holds E6 lines: a merge, both wrong
         ("T01", "E6", 4),
-        ("T02", "E11", 3),   # E11 is split across T02 and T03: both wrong
+        ("T02", "E11", 3),  # E11 is split across T02 and T03: both wrong
         ("T03", "E11", 2),
-        ("T04", "E9", 6),    # clean one-to-one: correct
-        ("T05", "E2", 7),    # E2 also has one UNK line, so T05's group is incomplete: wrong
+        ("T04", "E9", 6),  # clean one-to-one: correct
+        ("T05", "E2", 7),  # E2 also has one UNK line, so T05's group is incomplete: wrong
         ("UNK", "E2", 1),
     ]
     r = grouping_accuracy(cells)
@@ -86,5 +86,7 @@ def test_scheme_settings_inherit_from_their_log():
 
 
 def test_thunderbird_masks_hosts_but_not_ordinary_words():
-    out = mask_text("xinetd[4019]: START: rsync pid=5681 from=10.100.28.42 on an214 and tbird-sm1, eth0 up", "thunderbird")
+    out = mask_text(
+        "xinetd[4019]: START: rsync pid=5681 from=10.100.28.42 on an214 and tbird-sm1, eth0 up", "thunderbird"
+    )
     assert out == "xinetd[<NUM>]: START: rsync pid=<NUM> from=<IP> on <NODE> and <NODE>, eth0 up"
