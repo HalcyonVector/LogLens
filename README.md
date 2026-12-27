@@ -379,7 +379,9 @@ LogLens/
 │
 ├── scripts/
 │   ├── download_data.py          # Resumable Zenodo download with MD5 verification
-│   └── build_dashboard.py        # docs/index.html from data/dashboard/*.json
+│   ├── build_dashboard.py        # docs/index.html from data/dashboard/*.json
+│   ├── dash_*.py                 # The page's sections: HDFS, BGL, streaming, scale, and shared data
+│   └── dashboard/css/            # The page's styles
 │
 ├── docs/
 │   ├── index.html                # The results page (served by GitHub Pages)
@@ -401,7 +403,9 @@ LogLens/
 │   ├── baselines.py              # Five baselines, two protocols, duplication analysis, MLflow
 │   ├── lstm.py                   # DeepLog-style LSTM, END-event variant, tuning, checkpoints
 │   ├── logbert.py                # LogBERT-lite: masked transformer on the same evaluation
-│   ├── stream.py                 # Streaming replay of the test period, per-block state
+│   ├── stream.py                 # Streaming replay of the test period
+│   ├── stream_state.py           # Per-block state kept during the replay
+│   ├── stream_report.py          # Compares the replay with the batch results
 │   ├── evaluate.py               # Intervals, operations, timeout and latency, errors, drill-down
 │   ├── ablation.py               # Training-size ablation
 │   ├── drift.py                  # Alert categories and vocabulary by period (BGL)

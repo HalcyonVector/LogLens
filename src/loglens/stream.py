@@ -51,128 +51,41 @@ import numpy as np
 import pandas as pd
 
 from loglens import config, runlog
+from loglens.stream_report import analyse, summarise_processing
+from loglens.stream_state import (
+    BIN_S,
+    DATASET,
+    END_OF_LOG,
+    OUT_SCHEMA,
+    STATE_FIELDS,
+    STATE_PARTITIONS,
+    STATE_SCHEMA,
+    STREAM,
+    UNK_RANK,
+    Models,
+    advance,
+    ms,
+    new_state,
+    next_timeout,
+    timeouts_s,
+    window,
+)
 
-DATASET = "hdfs"
-BIN_S = 300  # log seconds per replay file, and so per micro-batch
-SHORT_TIMEOUTS_S = (300, 1800, 7200)  # plus the evaluation's 12.3 h timeout and the end of the log
-END_OF_LOG = -1
-UNK_RANK, UNK_NLL = 999, 50.0
-TIE_TOLERANCE = 1e-4  # a session scoring this close to its threshold may flip on rounding alone
-STREAM = config.DATA / "stream"
-# Each Python worker holds two LSTMs and PyTorch (about 300 MB), so the stateful stage runs on
-# fewer partitions than the batch stages, to fit the laptop's memory.
-STATE_PARTITIONS = 8
-
-STATE_FIELDS = ("first_ms", "last_ms", "n", "hist", "counts", "dl_ms", "end_max", "end_ms", "closed")
-STATE_SCHEMA = "first_ms long, last_ms long, n int, hist string, counts string, dl_ms long, end_max double, end_ms long, closed int"
-OUT_SCHEMA = "block_id string, model string, timeout_s long, flagged int, decided_ms long, first_ms long, n_events int"
-
-
-# --------------------------------------------------------- decision logic ----
-# Pure Python, so it is tested without Spark (tests/test_stream.py).
-
-
-class Models:
-    """The three detectors, their validation-chosen thresholds and the event encoding."""
-
-    def __init__(self, rank, nll, pca, thr_rank, thr_nll, thr_pca, h, unk, end, n_vocab):
-        self.rank, self.nll, self.pca = rank, nll, pca  # rank(windows, targets), nll(windows, targets), pca(counts)
-        self.thr_rank, self.thr_nll, self.thr_pca = thr_rank, thr_nll, thr_pca
-        self.h, self.unk, self.end, self.n_vocab = h, unk, end, n_vocab
-
-
-def new_state(n_vocab: int) -> dict:
-    return {
-        "first_ms": -1,
-        "last_ms": -1,
-        "n": 0,
-        "hist": "",
-        "counts": ",".join(["0"] * n_vocab),
-        "dl_ms": -1,
-        "end_max": -1.0,
-        "end_ms": -1,
-        "closed": 0,
-    }
-
-
-def window(hist: list[int], h: int) -> list[int]:
-    last = hist[-h:]
-    return [0] * (h - len(last)) + last  # left-padded, as in training
-
-
-def advance(
-    st: dict, ts_ms, classes, slots, watermark_ms: int, flush_ms: int, log_end_ms: int, timeouts_ms: tuple, M: Models
-) -> list[tuple]:
-    """Apply new events (in log order) and the watermark to one block; return its new decisions.
-
-    A decision is (model, timeout_s, flagged, decided_ms, first_ms, n_events). For each finite
-    timeout the block closes at last event + timeout, once the next event is later than that or
-    the watermark passes it; events after a close no longer count for that timeout. The
-    END_OF_LOG close happens when the watermark reaches `flush_ms`, and is dated at the end of
-    the log.
-    """
-    hist = [int(c) for c in st["hist"].split(",") if c]
-    counts = np.array([int(c) for c in st["counts"].split(",")], dtype=np.float64)
-    out: list[tuple] = []
-    n_t = len(timeouts_ms)
-
-    def close(k: int, at_ms: int) -> None:
-        nll_end = float(M.nll(np.array([window(hist, M.h)]), np.array([M.end]))[0])
-        end_flag = st["end_max"] >= M.thr_nll or nll_end >= M.thr_nll
-        end_at = st["end_ms"] if st["end_ms"] >= 0 else at_ms  # fired on an event, or on END now
-        t_s = END_OF_LOG if k == n_t else timeouts_ms[k] // 1000
-        out.append(("deeplog_end", t_s, int(end_flag), end_at if end_flag else at_ms, st["first_ms"], st["n"]))
-        out.append(("pca", t_s, int(M.pca(counts) >= M.thr_pca), at_ms, st["first_ms"], st["n"]))
-        if k == n_t and st["dl_ms"] < 0:  # DeepLog never fired: its verdict is "normal"
-            out.append(("deeplog", 0, 0, at_ms, st["first_ms"], st["n"]))
-        st["closed"] |= 1 << k
-
-    def close_due(now_ms: int, strict: bool) -> None:
-        for k, t in enumerate(timeouts_ms):
-            due = st["last_ms"] + t
-            if not st["closed"] >> k & 1 and (due < now_ms if strict else due <= now_ms):
-                close(k, due)
-
-    if len(classes):
-        # Every new event's window is known up front, so both LSTMs score them in one call each.
-        wins, h_ = [], list(hist)
-        for c in classes:
-            wins.append(window(h_, M.h))
-            h_.append(int(c))
-        wins, tg = np.array(wins), np.array(classes)
-        ranks = M.rank(wins, tg).astype(float)
-        nlls = M.nll(wins, tg).astype(float)
-        ranks[tg == M.unk], nlls[tg == M.unk] = UNK_RANK, UNK_NLL
-        for t, c, slot, r, q in zip(ts_ms, classes, slots, ranks, nlls):
-            t = int(t)
-            if st["n"]:
-                close_due(t, strict=True)  # the silence before this event already closed the block
-            else:
-                st["first_ms"] = t
-            if st["dl_ms"] < 0 and r >= M.thr_rank:
-                st["dl_ms"] = t
-                out.append(("deeplog", 0, 1, t, st["first_ms"], st["n"] + 1))
-            st["end_max"] = max(st["end_max"], q)
-            if st["end_ms"] < 0 and q >= M.thr_nll:
-                st["end_ms"] = t
-            counts[int(slot)] += 1
-            hist.append(int(c))
-            st["last_ms"], st["n"] = t, st["n"] + 1
-    if st["n"]:
-        close_due(watermark_ms, strict=False)
-        if watermark_ms >= flush_ms and not st["closed"] >> n_t & 1:
-            close(n_t, log_end_ms)
-    st["hist"] = ",".join(map(str, hist[-M.h :]))
-    st["counts"] = ",".join(str(int(c)) for c in counts)
-    return out
-
-
-def next_timeout(st: dict, timeouts_ms: tuple, flush_ms: int) -> int | None:
-    """When the block next needs a look without new data, or None once everything is decided."""
-    pending = [st["last_ms"] + t for k, t in enumerate(timeouts_ms) if not st["closed"] >> k & 1]
-    if not st["closed"] >> len(timeouts_ms) & 1:
-        pending.append(flush_ms)
-    return min(pending) if pending else None
+__all__ = [
+    "END_OF_LOG",
+    "Models",
+    "UNK_RANK",
+    "advance",
+    "fit_pca",
+    "hdfs_ts",
+    "new_state",
+    "next_timeout",
+    "prepare",
+    "run",
+    "run_stream",
+    "window",
+    "worker_models",
+]
 
 
 # ------------------------------------------------------------ the models ----
@@ -334,16 +247,6 @@ def prepare(dataset: str) -> dict:
     return meta
 
 
-def timeouts_s(dataset: str) -> tuple:
-    main = json.loads((config.DASHBOARD / f"{dataset}_evaluation.json").read_text())["timeout"]["timeout_s"]
-    return (*SHORT_TIMEOUTS_S, int(main))
-
-
-def ms(iso: str) -> int:
-    """Log time (naive, treated as UTC like the Spark session) to epoch milliseconds."""
-    return int((datetime.fromisoformat(iso) - datetime(1970, 1, 1)).total_seconds() * 1000)
-
-
 # ------------------------------------------------------------------- run ----
 
 
@@ -446,120 +349,6 @@ def run_stream(dataset: str, meta: dict) -> dict:
         {"rows": int(p["numInputRows"]), "ms": int(p["durationMs"].get("triggerExecution", 0))} for p in progress
     ]
     return {"wall_s": round(wall, 1), "batches": batches}
-
-
-# --------------------------------------------------------------- analyse ----
-
-
-def analyse(dataset: str, meta: dict, processing: dict) -> dict:
-    d = pd.read_parquet(STREAM / "decisions")
-    gold = pd.read_parquet(
-        config.GOLD / f"{dataset}_sessions", columns=["block_id", "seq_hash", "n_events", "split", "label", "start_ts"]
-    )
-    test = gold[gold["split"] == "test"].set_index("block_id")
-    d = d.join(test[["label"]], on="block_id")
-    log_end_ms, start_ms = ms(meta["log_end"]), ms(meta["test_start"])
-    hours = (log_end_ms - start_ms) / 3.6e6
-
-    # Offline verdicts for the same sessions, from the saved per-sequence scores.
-    lstm = json.loads((config.DASHBOARD / f"{dataset}_lstm.json").read_text())
-    base = json.loads((config.DASHBOARD / f"{dataset}_baselines.json").read_text())["results"]["chrono"]
-
-    def offline(variant: str, kind: str) -> pd.Series:
-        per = json.loads((config.GOLD / f"{dataset}_{variant}_ranks.json").read_text())
-        top = {int(h): max(v[kind]) for h, v in per.items()}
-        return test["seq_hash"].map(top)
-
-    score = {
-        "deeplog": (offline("deeplog", "ranks"), lstm["deeplog"]["results"]["chrono"]["seeds"]["0"]["threshold"]),
-        "deeplog_end": (
-            offline("deeplog_end_tuned", "nll"),
-            lstm["deeplog_end_tuned"]["results"]["chrono"]["seeds"]["0"]["nll_score"]["threshold"],
-        ),
-        "pca": (
-            pd.read_parquet(config.GOLD / f"{dataset}_baseline_scores.parquet", columns=["block_id", "pca"])
-            .set_index("block_id")["pca"]
-            .reindex(test.index),
-            base["pca"]["threshold"],
-        ),
-    }
-    off = {m: (s >= thr).astype(int) for m, (s, thr) in score.items()}
-
-    final = d[(d["timeout_s"] == END_OF_LOG) | (d["model"] == "deeplog")]
-    final = final.sort_values("decided_ms").drop_duplicates(["block_id", "model"])  # DeepLog: its first verdict
-    agree = {}
-    for m in ("deeplog", "deeplog_end", "pca"):
-        s = final[final["model"] == m].set_index("block_id")["flagged"].reindex(test.index)
-        bad = s.fillna(-1).astype(int) != off[m]
-        # The stream scores one block at a time, so its floating point can differ from the batch
-        # run's in the last digits; that only matters for a session sitting exactly on the threshold.
-        tie = (score[m][0] - score[m][1]).abs() < TIE_TOLERANCE
-        agree[m] = {
-            "sessions": int(s.notna().sum()),
-            "disagree": int(bad.sum()),
-            "disagree_off_threshold": int((bad & ~tie).sum()),
-        }
-    pca_final = d[(d["model"] == "pca") & (d["timeout_s"] == END_OF_LOG)]
-    checks = {
-        "every_test_session_decided": all(a["sessions"] == len(test) for a in agree.values()),
-        "every_test_event_streamed_once": int(pca_final["n_events"].sum()) == int(test["n_events"].sum()),
-        "end_of_log_verdicts_match_offline": all(a["disagree_off_threshold"] == 0 for a in agree.values()),
-    }
-
-    rows = []
-    for (m, t), g in d.groupby(["model", "timeout_s"]):
-        if m == "deeplog":
-            g = g.sort_values("decided_ms").drop_duplicates("block_id")
-        y, f = g["label"].to_numpy(), g["flagged"].to_numpy()
-        tp, fp, fn = (
-            int(((y == 1) & (f == 1)).sum()),
-            int(((y == 0) & (f == 1)).sum()),
-            int(((y == 1) & (f == 0)).sum()),
-        )
-        p = tp / (tp + fp) if tp + fp else 0.0
-        r = tp / (tp + fn) if tp + fn else 0.0
-        caught = g[(g["label"] == 1) & (g["flagged"] == 1)]
-        lat = (caught["decided_ms"] - caught["first_ms"]) / 1000
-        alerts = g[g["flagged"] == 1]
-        rows.append(
-            {
-                "model": m,
-                "timeout_s": int(t),
-                "sessions": int(len(g)),
-                "precision": round(p, 6),
-                "recall": round(r, 6),
-                "f1": round(2 * p * r / (p + r) if p + r else 0.0, 6),
-                "tp": tp,
-                "fp": fp,
-                "fn": fn,
-                "alerts_before_log_end": int((alerts["decided_ms"] <= log_end_ms).sum()),
-                "caught_before_log_end": int((caught["decided_ms"] <= log_end_ms).sum()),
-                "false_alarms_per_hour": round(
-                    float(((alerts["label"] == 0) & (alerts["decided_ms"] <= log_end_ms)).sum()) / hours, 2
-                ),
-                "latency_s": {f"p{q}": round(float(np.percentile(lat, q)), 1) for q in (10, 50, 90)}
-                if len(lat)
-                else None,
-                "within_1_minute": round(float((lat <= 60).mean()), 4) if len(lat) else None,
-            }
-        )
-    return {"meta": meta, "processing": processing, "results": rows, "agreement_with_offline": agree, "checks": checks}
-
-
-def summarise_processing(meta: dict, proc: dict) -> dict:
-    hours = (ms(meta["log_end"]) - ms(meta["test_start"])) / 3.6e6
-    b = pd.DataFrame(proc["batches"])
-    data_batches = b[b["rows"] > 0]
-    return {
-        "wall_s": proc["wall_s"],
-        "lines_replayed": meta["lines"],
-        "log_hours": round(hours, 2),
-        "lines_per_s": round(meta["lines"] / proc["wall_s"]),
-        "speedup_vs_real_time": round(hours * 3600 / proc["wall_s"], 1),
-        "batches": int(len(b)),
-        "batch_ms": {f"p{q}": int(np.percentile(data_batches["ms"], q)) for q in (50, 90, 99)},
-        "log_seconds_per_batch": BIN_S,
-    }
 
 
 def run(dataset: str, prepare_only: bool = False, fresh: bool = False, analyse_only: bool = False) -> None:
