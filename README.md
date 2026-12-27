@@ -320,7 +320,7 @@ The same Spark chain (read and split each line, learn templates, tag every line,
 | **Hosting** | GitHub Pages | Serves `docs/index.html` from the main branch |
 | **Scale storage** | Docker named volume | Native Linux storage inside Docker's VM for the 32 GB Thunderbird log |
 | **Environment** | Docker (Python 3.12, Java 17) | Avoids Spark's Windows dependencies; code and data are bind-mounted |
-| **Testing** | pytest | 31 unit tests: line regexes, masking for all three logs, template regexes, grouping accuracy, metrics and thresholds, LSTM windows and checkpoints |
+| **Testing** | pytest | 42 unit tests: line regexes, masking for all three logs, template regexes, grouping accuracy, metrics and thresholds, LSTM windows and checkpoints, LogBERT masking, streaming decisions |
 
 ---
 
